@@ -2,7 +2,7 @@
 
 - **Review ID**：`REV-12`
 - **关联 Story**：`US-12`（Spec：[US-12.md](../specs/US-12.md)）
-- **审查轮次**：`第 1 轮`
+- **审查轮次**：`第 2 轮（终审通过，PO 已验收关闭）`
 - **基准范围**：`c419c91..HEAD`（对应提交 `fcf145d`）
 - **审查范围**：本次实际涉及文件清单：
   - `src/photo_recycle/config.py`
@@ -69,3 +69,14 @@ uv run --no-sync --python 3.12 pytest tests/test_focus_detector.py tests/test_or
 - **给 PO 的人工验证建议**：
   1. 先在没有 YOLO 模型的情况下执行一次扫描/焦点检测，使 `_DEFAULT_DETECTOR` 进入已尝试加载状态，再点击「下载物体识别模型」；下载完成后不重启应用直接再次检测，确认模型已生效（用于验证 D-1 修复）。
   2. 下载过程中直接关闭窗口，观察是否出现 Qt `QThread: Destroyed while thread is still running` 或卡死（用于验证 D-2）。
+
+---
+
+## 6. 第 2 轮复核记录（PO 验收前核验）
+
+- **复核提交**：`4f873c7`（`fix(windows): address US-12 and US-14 QA review defects`）
+- **缺陷闭环核验**：
+  - **D-1（`Major`）已修复**：`src/photo_recycle/core/yolo_detector.py` 改为比较 `target.resolve() == default_path.resolve()`，显式传入默认模型路径时同样调用 `_DEFAULT_DETECTOR.reset_load_state()`；已新增回归测试 `test_download_yolo_model_resets_detector_for_explicit_default_path` 并通过。
+  - **D-2（`Minor`）已修复**：`src/photo_recycle/ui/main_window.py` 将 `_ModelDownloadWorker` 的 `timeout` 设为 `10.0s`，并在 `wait(3000)` 未退出时记录告警、延长等待 `10000ms` 后再兜底记录告警并分离父对象。
+- **聚合回归结果**：`uv run --no-sync --python 3.12 pytest tests/test_focus_detector.py tests/test_ort_provider.py tests/test_vision_and_cv.py tests/test_onnx_face.py tests/test_ui_model.py tests/test_folder_browser.py tests/test_scanner_db.py tests/test_multiselect.py -v` → **`37 passed in 34.87s`**（退出码 `0`）。
+- **第 2 轮最终结论**：**`PASS`**（PO 已确认验收关闭，`US-12` → `Done`）。

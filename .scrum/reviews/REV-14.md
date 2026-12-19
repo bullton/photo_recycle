@@ -2,7 +2,7 @@
 
 - **Review ID**：`REV-14`
 - **关联 Story**：`US-14`（Spec：[US-14.md](../specs/US-14.md)）
-- **审查轮次**：`第 1 轮`
+- **审查轮次**：`第 2 轮（终审通过，PO 已验收关闭）`
 - **基准范围**：`c419c91..HEAD`（对应提交 `401f1e0`）
 - **审查范围**：本次实际涉及文件清单：
   - `src/photo_recycle/config.py`
@@ -71,3 +71,14 @@ uv run --no-sync --python 3.12 pytest tests/test_focus_detector.py tests/test_or
 - **给 PO 的人工验证建议**：
   1. 将 `face_detection_yunet_2023mar.onnx` 放入模型目录后选中一张清晰人像，确认焦点落在人眼、`min_eye_openness` 为空且不误报 `EYES_CLOSED`。
   2. 在 macOS 上确认「本地 AI 增强」仍显示 `Apple Vision` 而非 `ONNX 人像`，验证路由优先级未被破坏。
+
+---
+
+## 6. 第 2 轮复核记录（PO 验收前核验）
+
+- **复核提交**：`4f873c7`（`fix(windows): address US-12 and US-14 QA review defects`）
+- **缺陷闭环核验**：
+  - **D-1（`Minor`）已修复**：`src/photo_recycle/core/ai/__init__.py` 改为注册 `get_onnx_face_backend()` 单例，确保 `download_yunet_model()` 下载完成后能热重置已注册后端实例；已新增回归测试 `test_download_yunet_model_resets_registered_singleton` 并通过。
+  - **D-2（`Minor`）已修复**：`src/photo_recycle/core/ai/onnx_face.py` 的 `is_available()` 改为校验 `self._ensure_detector() is not None`，避免损坏或空文件显示虚假可用状态。
+- **聚合回归结果**：`uv run --no-sync --python 3.12 pytest tests/test_focus_detector.py tests/test_ort_provider.py tests/test_vision_and_cv.py tests/test_onnx_face.py tests/test_ui_model.py tests/test_folder_browser.py tests/test_scanner_db.py tests/test_multiselect.py -v` → **`37 passed in 34.87s`**（退出码 `0`）。
+- **第 2 轮最终结论**：**`PASS`**（PO 已确认验收关闭，`US-14` → `Done`）。

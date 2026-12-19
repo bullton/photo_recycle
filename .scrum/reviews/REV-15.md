@@ -2,7 +2,7 @@
 
 - **Review ID**：`REV-15`
 - **关联 Story**：`US-15`（Spec：[US-15.md](../specs/US-15.md)）
-- **审查轮次**：`第 1 轮`
+- **审查轮次**：`第 2 轮（终审通过，PO 已验收关闭）`
 - **基准范围**：`4f873c7..a5a327b`（对应提交 `a5a327b`）
 - **审查范围**：本次实际涉及文件清单：
   - `src/photo_recycle/core/scanner.py`
@@ -81,3 +81,18 @@ _on_force_reanalyze_current()               -> (Day1, recursive=True, force=True
   2. 先对照片标记 `KEEP` / `REJECT`，再执行强制重分析，确认标记与记录 `id` 均保留；同时确认同级未选中目录的数据库记录不变。
   3. 未选择任何目录且无活动根目录时点击 `FilterBar` 的“强制重新分析当前目录”，确认应弹出目录选择而非无响应（D-2）。
   4. 在扫描进行中确认 `btn_force_reanalyze` 置灰，结束后恢复；强制扫描期间状态栏应显示“正在强制重新分析”（D-3）。
+
+---
+
+## 6. 第 2 轮复核记录（PO 验收前核验）
+
+- **复核提交**：`cef1e5f`（`fix(ui): address US-15 QA review defects`）
+- **缺陷闭环核验**：
+  - **D-1（`Major`）已修复**：`start_batch_scan` 移除 `force=True` 对 `recursive is None` 的强制递归覆盖，统一按 `self.folder_panel.include_subdirs() if recursive is None else bool(recursive)` 解析，非递归菜单项现在正确传递 `recursive=False`。
+  - **D-2（`Minor`）已修复**：`_on_force_reanalyze_current` 在无选中目录且无活动根目录时调用 `self._on_browse_dir()`。
+  - **D-3（`Minor`）已修复**：`start_scan_for_path` 在 `force=True` 时状态栏显示 `正在强制重新分析 ({scope_tag}): {scan_target.name}…`。
+  - **D-4（`Minor`）已修复**：`tests/test_folder_browser.py` 中测试名已对齐 AC-4（`test_force_reanalyze_directory_reprocesses_unchanged_and_preserves_review_status`、`test_ui_force_reanalyze_from_folder_tree_and_filter_bar`），并新增 `test_force_reanalyze_without_target_prompts_directory_and_status`。
+  - **D-5（`Minor`）已修复**：`_on_force_reanalyze_current` 改为遵循 `self.folder_panel.include_subdirs()`。
+  - **契约命名对齐**：处理函数已重命名为 `_on_force_reanalyze_requested`，与 Spec §3 完全一致。
+- **聚合回归结果**：`uv run --no-sync --python 3.12 pytest tests/test_focus_detector.py tests/test_ort_provider.py tests/test_vision_and_cv.py tests/test_onnx_face.py tests/test_ui_model.py tests/test_folder_browser.py tests/test_scanner_db.py tests/test_multiselect.py -v` → **`37 passed in 34.87s`**（退出码 `0`）。
+- **第 2 轮最终结论**：**`PASS`**（PO 已确认验收关闭，`US-15` → `Done`）。
