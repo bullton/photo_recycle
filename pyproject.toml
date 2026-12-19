@@ -1,0 +1,38 @@
+[project]
+name = "photo-recycle"
+version = "0.1.0"
+description = "High-speed Python + PySide6 desktop photo culler for multi-TB local & SMB libraries with RAW/XMP support"
+readme = "README.md"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "PySide6>=6.7.0",
+    "Pillow>=10.4.0",
+    "pillow-heif>=0.18.0",
+    "rawpy>=0.23.0",
+    "opencv-python-headless>=4.10.0",
+    "numpy>=1.26.0",
+    "exifread>=3.0.0",
+    "send2trash>=1.8.3",
+    "onnxruntime>=1.19.0",
+    "pyobjc-framework-Vision>=11.0; sys_platform == 'darwin'",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-qt>=4.4.0",
+]
+
+[project.scripts]
+photo-recycle = "photo_recycle.main:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/photo_recycle"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "."]

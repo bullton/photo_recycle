@@ -1,0 +1,166 @@
+"""Configuration constants, format definitions, and default quality thresholds."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+RASTER_EXTENSIONS: frozenset[str] = frozenset(
+    {
+        ".jpg",
+        ".jpeg",
+        ".png",
+        ".webp",
+        ".tif",
+        ".tiff",
+        ".bmp",
+        ".heic",
+        ".heif",
+        ".avif",
+    }
+)
+
+RAW_EXTENSIONS: frozenset[str] = frozenset(
+    {
+        ".cr2",
+        ".cr3",
+        ".crw",
+        ".nef",
+        ".nrw",
+        ".arw",
+        ".sr2",
+        ".srf",
+        ".raf",
+        ".orf",
+        ".rw2",
+        ".dng",
+        ".rwl",
+        ".pef",
+        ".3fr",
+        ".iiq",
+        ".srw",
+        ".x3f",
+    }
+)
+
+ALL_IMAGE_EXTENSIONS: frozenset[str] = RASTER_EXTENSIONS | RAW_EXTENSIONS
+SIDECAR_EXTENSIONS: frozenset[str] = frozenset({".xmp"})
+
+QUARANTINE_DIR_NAME: str = "_PhotoRecycle_Trash"
+PORTABLE_DATA_DIR_NAME: str = "_PhotoRecycle_Data"
+PORTABLE_INDEX_FILENAME: str = "index.json.gz"
+DB_FILENAME: str = "photo_recycle.db"
+THUMB_MAX_DIM: int = 400
+THUMB_WEBP_QUALITY: int = 80
+ANALYSIS_MAX_DIM: int = 1024
+YOLO_MODEL_FILENAME: str = "yolov8n.onnx"
+YOLO_MODEL_URL: str = "https://huggingface.co/Kalray/yolov8/resolve/main/yolov8n.onnx"
+
+
+def get_app_dir() -> Path:
+    """Return application installation/project root directory."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parents[2]
+
+
+def _legacy_user_cache_dir() -> Path:
+    """Return previous OS-level cache directory for one-time migration."""
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Caches" / "PhotoRecycle"
+    if sys.platform == "win32":
+        local_app = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(local_app) / "PhotoRecycle"
+    xdg = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(xdg) / "photo_recycle"
+
+
+def _migrate_legacy_cache_once(target_dir: Path) -> None:
+    """Copy existing DB & YOLO model from legacy OS cache into <app_dir>/data on first run."""
+    legacy_dir = _legacy_user_cache_dir()
+    try:
+        if not legacy_dir.is_dir() or legacy_dir.resolve() == target_dir.resolve():
+            return
+    except OSError:
+        return
+
+    # Migrate YOLOv8n model if missing locally
+    legacy_model = legacy_dir / "models" / YOLO_MODEL_FILENAME
+    target_model = target_dir / "models" / YOLO_MODEL_FILENAME
+    if legacy_model.is_file() and not target_model.is_file():
+        try:
+            target_model.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(legacy_model, target_model)
+        except OSError:
+            pass
+
+    # Migrate SQLite DB (and WAL/SHM sidecars if present) if missing locally
+    legacy_db = legacy_dir / DB_FILENAME
+    target_db = target_dir / DB_FILENAME
+    if legacy_db.is_file() and not target_db.is_file():
+        for suffix in ("", "-wal", "-shm"):
+            src = legacy_dir / f"{DB_FILENAME}{suffix}"
+            dst = target_dir / f"{DB_FILENAME}{suffix}"
+            if src.is_file() and not dst.is_file():
+                try:
+                    shutil.copy2(src, dst)
+                except OSError:
+                    pass
+
+
+def get_cache_dir() -> Path:
+    """Return runtime data directory (<app_dir>/data by default; honors PHOTO_RECYCLE_CACHE_DIR)."""
+    override = os.environ.get("PHOTO_RECYCLE_CACHE_DIR", "").strip()
+    if override:
+        base = Path(override).expanduser()
+        base.mkdir(parents=True, exist_ok=True)
+        return base
+    base = get_app_dir() / "data"
+    base.mkdir(parents=True, exist_ok=True)
+    _migrate_legacy_cache_once(base)
+    return base
+
+
+def get_db_path() -> Path:
+    """Return SQLite database path inside local cache dir."""
+    return get_cache_dir() / DB_FILENAME
+
+
+def get_models_dir() -> Path:
+    """Return local directory for ONNX models (honors PHOTO_RECYCLE_MODEL_DIR)."""
+    override = os.environ.get("PHOTO_RECYCLE_MODEL_DIR", "").strip()
+    base = Path(override).expanduser() if override else (get_cache_dir() / "models")
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+@dataclass(slots=True)
+class QualityThresholds:
+    """Tunable thresholds for automatic defect and burst detection."""
+
+    blur_sharpness_threshold: float = 30.0
+    overexposed_ratio_threshold: float = 0.35
+    overexposed_mean_luma_min: float = 215.0
+    underexposed_ratio_threshold: float = 0.65
+    underexposed_mean_luma_max: float = 35.0
+    dark_mean_luma_max: float = 15.0
+    dark_luma_std_max: float = 12.0
+    solid_entropy_max: float = 3.0
+    solid_luma_std_max: float = 10.0
+    burst_time_window_sec: float = 3.0
+    burst_dhash_max_dist: int = 18
+    duplicate_dhash_max_dist: int = 4
+    # Plan 2: High-ISO anti-noise
+    high_iso_denoise_threshold: int = 3200
+    # Plan 1: Apple Vision Native AI
+    enable_apple_vision: bool = True
+    aesthetic_min_score: float = -0.15
+    face_quality_min: float = 0.25
+    face_sharpness_min: float = 28.0
+    eye_openness_min: float = 0.14
+    semantic_burst_cosine_min: float = 0.86
+    # Plan B: YOLO ONNX subject focus detection
+    enable_yolo_focus: bool = True
