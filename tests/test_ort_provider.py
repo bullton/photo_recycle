@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+import urllib.error
 from pathlib import Path
 
 import onnxruntime as ort
+import pytest
 
+from photo_recycle.config import (
+    YOLO_MODEL_MIRROR_URL,
+    YOLO_MODEL_URL,
+    get_yolo_model_urls,
+)
+from photo_recycle.core import yolo_detector
 from photo_recycle.core.ai import ort_provider
+from photo_recycle.ui.filter_bar import FilterBar
 
 
 def test_select_ort_providers_priority_and_env_override(monkeypatch) -> None:
@@ -107,3 +116,108 @@ def test_create_ort_session_loads_bytes_for_windows_unicode_path(tmp_path: Path,
     assert provider == "CPUExecutionProvider"
     assert isinstance(captured["model"], bytes)
     assert captured["model"] == payload
+
+
+def test_get_yolo_model_urls_honors_hf_endpoint_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("PHOTO_RECYCLE_HF_ENDPOINT", raising=False)
+    assert get_yolo_model_urls() == [YOLO_MODEL_URL, YOLO_MODEL_MIRROR_URL]
+
+    monkeypatch.setenv("PHOTO_RECYCLE_HF_ENDPOINT", "https://hf.example.test/")
+    assert get_yolo_model_urls() == [
+        "https://hf.example.test/Kalray/yolov8/resolve/main/yolov8n.onnx",
+        YOLO_MODEL_URL,
+        YOLO_MODEL_MIRROR_URL,
+    ]
+
+    # Endpoint pointing at the primary host must deduplicate to the default list.
+    monkeypatch.setenv("PHOTO_RECYCLE_HF_ENDPOINT", "https://huggingface.co")
+    assert get_yolo_model_urls() == [YOLO_MODEL_URL, YOLO_MODEL_MIRROR_URL]
+
+
+class _FakeDownloadResponse:
+    def __init__(self, payload: bytes) -> None:
+        self._payload = payload
+        self._pos = 0
+        self.headers = {"Content-Length": str(len(payload))}
+
+    def read(self, size: int = -1) -> bytes:
+        if self._pos >= len(self._payload):
+            return b""
+        end = len(self._payload) if size < 0 else min(len(self._payload), self._pos + size)
+        chunk = self._payload[self._pos : end]
+        self._pos = end
+        return chunk
+
+    def __enter__(self) -> "_FakeDownloadResponse":
+        return self
+
+    def __exit__(self, *_exc: object) -> bool:
+        return False
+
+
+def test_download_yolo_model_falls_back_to_mirror_and_reports_progress(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    primary = "https://primary.example.test/yolov8n.onnx"
+    mirror = "https://mirror.example.test/yolov8n.onnx"
+    payload = b"\0" * 1_200_000
+    calls: list[str] = []
+    progress: list[tuple[int, int]] = []
+
+    def fake_urlopen(url: str, timeout: float | None = None) -> _FakeDownloadResponse:
+        calls.append(url)
+        if url == primary:
+            raise urllib.error.URLError("primary timed out")
+        return _FakeDownloadResponse(payload)
+
+    monkeypatch.setattr(yolo_detector, "get_yolo_model_urls", lambda: [primary, mirror])
+    monkeypatch.setattr(yolo_detector.urllib.request, "urlopen", fake_urlopen)
+
+    dest = tmp_path / "nested" / "yolov8n.onnx"
+    result = yolo_detector.download_yolo_model(
+        dest,
+        progress_cb=lambda downloaded, total: progress.append((downloaded, total)),
+    )
+
+    assert result == dest
+    assert dest.read_bytes() == payload
+    assert calls == [primary, mirror]
+    assert not dest.with_suffix(".onnx.tmp").exists()
+    assert len(progress) > 1
+    assert progress[-1] == (len(payload), len(payload))
+    assert all(total == len(payload) for _downloaded, total in progress)
+    assert progress[0][0] == 64 * 1024
+
+
+def test_filter_bar_yolo_model_button_states_and_signal(
+    qtbot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PHOTO_RECYCLE_MODEL_DIR", str(tmp_path / "models"))
+    bar = FilterBar()
+    qtbot.addWidget(bar)
+
+    assert bar.btn_yolo_model.text() == "下载物体识别模型 (~12MB)"
+    assert bar.btn_yolo_model.isEnabled()
+
+    emitted: list[bool] = []
+    bar.download_model_requested.connect(lambda: emitted.append(True))
+    bar.btn_yolo_model.click()
+    assert emitted == [True]
+
+    bar.refresh_model_status(True, "CUDA GPU")
+    assert bar.btn_yolo_model.text() == "YOLO 模型: 已就绪 (CUDA GPU)"
+    assert not bar.btn_yolo_model.isEnabled()
+
+    bar.refresh_model_status(True)
+    assert bar.btn_yolo_model.text() == "YOLO 模型: 已就绪"
+
+    bar.refresh_model_status(False, downloading=True, progress_pct=42)
+    assert bar.btn_yolo_model.text() == "下载中… 42%"
+    assert not bar.btn_yolo_model.isEnabled()
+
+    bar.refresh_model_status(False, downloading=True)
+    assert bar.btn_yolo_model.text() == "下载中…"
+
+    bar.refresh_model_status(False)
+    assert bar.btn_yolo_model.text() == "下载物体识别模型 (~12MB)"
+    assert bar.btn_yolo_model.isEnabled()

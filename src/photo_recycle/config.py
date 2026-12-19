@@ -58,6 +58,24 @@ THUMB_WEBP_QUALITY: int = 80
 ANALYSIS_MAX_DIM: int = 1024
 YOLO_MODEL_FILENAME: str = "yolov8n.onnx"
 YOLO_MODEL_URL: str = "https://huggingface.co/Kalray/yolov8/resolve/main/yolov8n.onnx"
+YOLO_MODEL_MIRROR_URL: str = "https://hf-mirror.com/Kalray/yolov8/resolve/main/yolov8n.onnx"
+
+
+def get_yolo_model_urls() -> list[str]:
+    """Return ordered, deduplicated candidate URLs for yolov8n.onnx."""
+    urls: list[str] = []
+    endpoint = os.environ.get("PHOTO_RECYCLE_HF_ENDPOINT", "").strip()
+    if endpoint:
+        urls.append(f"{endpoint.rstrip('/')}/Kalray/yolov8/resolve/main/yolov8n.onnx")
+    urls.extend([YOLO_MODEL_URL, YOLO_MODEL_MIRROR_URL])
+
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for candidate in urls:
+        if candidate and candidate not in seen:
+            seen.add(candidate)
+            ordered.append(candidate)
+    return ordered
 
 
 def get_app_dir() -> Path:

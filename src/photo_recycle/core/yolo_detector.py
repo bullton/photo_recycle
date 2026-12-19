@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
+import contextlib
 import math
-import os
 import threading
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-from photo_recycle.config import YOLO_MODEL_FILENAME, YOLO_MODEL_URL, get_models_dir
+from photo_recycle.config import (
+    YOLO_MODEL_FILENAME,
+    get_models_dir,
+    get_yolo_model_urls,
+)
 from photo_recycle.core.ai.ort_provider import create_ort_session
+from photo_recycle.core.win_fs import atomic_replace_safe, unlink_safe
+
+_DOWNLOAD_CHUNK_SIZE: int = 64 * 1024
 
 COCO_ZH_LABELS: tuple[str, ...] = (
     "人物", "自行车", "汽车", "摩托车", "飞机", "公交车", "火车", "卡车", "船",
@@ -187,17 +195,95 @@ def select_primary_detection(detections: list[YoloDetection]) -> YoloDetection |
     return best
 
 
-def download_yolo_model(dest_path: Path | None = None, url: str = YOLO_MODEL_URL) -> Path:
-    """Download YOLOv8n ONNX atomically into local model directory and verify minimum size."""
-    target = dest_path or (get_models_dir() / YOLO_MODEL_FILENAME)
+def _remove_tmp(tmp: Path) -> None:
+    """Best-effort cleanup of a partially written temporary download file."""
+    with contextlib.suppress(FileNotFoundError, OSError):
+        unlink_safe(tmp)
+
+
+def _download_to_tmp(
+    source_url: str,
+    tmp: Path,
+    *,
+    timeout: float,
+    progress_cb: Callable[[int, int], None] | None,
+    cancel_event: threading.Event | None,
+) -> None:
+    """Stream source_url into tmp in 64KB chunks, honoring timeout and cancellation."""
+    with urllib.request.urlopen(source_url, timeout=timeout) as response:
+        raw_total = response.headers.get("Content-Length") if response.headers else None
+        try:
+            total = int(raw_total) if raw_total is not None else 0
+        except (TypeError, ValueError):
+            total = 0
+        downloaded = 0
+        with tmp.open("wb") as handle:
+            while True:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise RuntimeError("YOLO model download cancelled")
+                chunk = response.read(_DOWNLOAD_CHUNK_SIZE)
+                if not chunk:
+                    break
+                handle.write(chunk)
+                downloaded += len(chunk)
+                if progress_cb is not None:
+                    progress_cb(downloaded, total)
+    if cancel_event is not None and cancel_event.is_set():
+        raise RuntimeError("YOLO model download cancelled")
+
+
+def download_yolo_model(
+    dest_path: Path | None = None,
+    url: str | None = None,
+    *,
+    timeout: float = 20.0,
+    progress_cb: Callable[[int, int], None] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> Path:
+    """Download YOLOv8n ONNX atomically via mirror fallback with progress and cancellation."""
+    if dest_path is None:
+        target = get_models_dir() / YOLO_MODEL_FILENAME
+        default_target: Path | None = target
+    else:
+        target = dest_path
+        default_target = None
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_suffix(".onnx.tmp")
-    urllib.request.urlretrieve(url, str(tmp))
-    if not tmp.exists() or tmp.stat().st_size < 1_000_000:
-        tmp.unlink(missing_ok=True)
-        raise RuntimeError(f"Downloaded YOLO model looks invalid: {tmp}")
-    os.replace(str(tmp), str(target))
-    return target
+
+    candidates = [url] if url else get_yolo_model_urls()
+    last_error: Exception | None = None
+    for candidate in candidates:
+        _remove_tmp(tmp)
+        try:
+            _download_to_tmp(
+                candidate,
+                tmp,
+                timeout=timeout,
+                progress_cb=progress_cb,
+                cancel_event=cancel_event,
+            )
+            if not tmp.exists() or tmp.stat().st_size < 1_000_000:
+                raise RuntimeError(f"Downloaded YOLO model looks invalid: {tmp}")
+        except RuntimeError as exc:
+            _remove_tmp(tmp)
+            if str(exc) == "YOLO model download cancelled":
+                raise
+            last_error = exc
+            continue
+        except Exception as exc:  # noqa: BLE001 - network/protocol errors trigger fallback
+            _remove_tmp(tmp)
+            last_error = exc
+            continue
+
+        atomic_replace_safe(tmp, target)
+        if default_target is not None and _DEFAULT_DETECTOR is not None:
+            _DEFAULT_DETECTOR.reset_load_state()
+        return target
+
+    _remove_tmp(tmp)
+    if last_error is not None:
+        raise RuntimeError(f"Failed to download YOLO model: {last_error}") from last_error
+    raise RuntimeError("Failed to download YOLO model: no candidate URLs available")
 
 
 class YoloObjectDetector:

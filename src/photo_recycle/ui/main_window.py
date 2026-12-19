@@ -22,10 +22,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from photo_recycle.config import QualityThresholds
+from photo_recycle.config import YOLO_MODEL_FILENAME, QualityThresholds, get_models_dir
 from photo_recycle.core.formats import detect_volume_info
 from photo_recycle.core.quality import evaluate_defects
 from photo_recycle.core.scanner import PhotoScanner, ScanProgress
+from photo_recycle.core.yolo_detector import download_yolo_model
 from photo_recycle.models.types import FilterCriteria, PhotoRecord, ReviewStatus
 from photo_recycle.storage.database import PhotoDatabase
 from photo_recycle.storage.portable_index import (
@@ -108,6 +109,31 @@ class _ScanWorker(QObject):
         self.finished.emit(result)
 
 
+class _ModelDownloadWorker(QObject):
+    """QObject worker downloading the YOLO model on a dedicated QThread."""
+
+    progress = Signal(int, int)  # downloaded bytes, total bytes (0 = unknown)
+    finished = Signal(object)  # Path
+    failed = Signal(str)
+
+    def __init__(self, dest_path: Path | None, cancel_event: threading.Event) -> None:
+        super().__init__()
+        self.dest_path = dest_path
+        self.cancel_event = cancel_event
+
+    def run(self) -> None:
+        try:
+            path = download_yolo_model(
+                self.dest_path,
+                cancel_event=self.cancel_event,
+                progress_cb=lambda downloaded, total: self.progress.emit(downloaded, total),
+            )
+        except Exception as exc:  # noqa: BLE001 - report any download failure to the UI
+            self.failed.emit(str(exc))
+            return
+        self.finished.emit(path)
+
+
 class MainWindow(QMainWindow):
     """PhotoRecycle main desktop window."""
 
@@ -133,6 +159,9 @@ class MainWindow(QMainWindow):
         self._scan_thread: QThread | None = None
         self._scan_worker: _ScanWorker | None = None
         self._scanner: PhotoScanner | None = None
+        self._model_thread: QThread | None = None
+        self._model_worker: _ModelDownloadWorker | None = None
+        self._model_cancel_event: threading.Event | None = None
         self._compare_dialog: PhotoCompareDialog | None = None
         self._last_counts: dict[str, int] = {}
         self._portable_dirty_roots: dict[int, Path] = {}
@@ -143,6 +172,7 @@ class MainWindow(QMainWindow):
         self._portable_sync_timer.setInterval(1500)
         self._portable_sync_timer.timeout.connect(self._flush_portable_sync)
         self._dark_title_bar_applied: bool = False
+        self._closing: bool = False
 
         self.setWindowTitle("PhotoRecycle — 海量垃圾照片智能挑选与安全清理")
         self.resize(1420, 880)
@@ -176,6 +206,7 @@ class MainWindow(QMainWindow):
         self.filter_bar.open_quarantine_requested.connect(self._on_open_quarantine)
         self.filter_bar.cleanup_requested.connect(self._on_open_cleanup_dialog)
         self.filter_bar.cleanup_non_kept_requested.connect(self._on_open_cleanup_non_kept_dialog)
+        self.filter_bar.download_model_requested.connect(self._on_download_model_requested)
         root_layout.addWidget(self.filter_bar)
 
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -676,6 +707,70 @@ class MainWindow(QMainWindow):
             self.filter_bar.progress_bar.setRange(0, 0)
             self.filter_bar.lbl_scan_status.setText(f"{prefix}正在聚类连拍与重复照片…")
 
+    def _on_download_model_requested(self) -> None:
+        if self._model_thread is not None and self._model_thread.isRunning():
+            return
+        dest = get_models_dir() / YOLO_MODEL_FILENAME
+        if dest.is_file():
+            self.filter_bar.refresh_model_status(True)
+            return
+
+        self._model_cancel_event = threading.Event()
+        self._model_thread = QThread(self)
+        self._model_worker = _ModelDownloadWorker(dest, self._model_cancel_event)
+        self._model_worker.moveToThread(self._model_thread)
+
+        self._model_thread.started.connect(self._model_worker.run)
+        self._model_worker.progress.connect(self._on_model_download_progress)
+        self._model_worker.finished.connect(self._on_model_download_finished)
+        self._model_worker.failed.connect(self._on_model_download_failed)
+        self._model_worker.finished.connect(self._model_thread.quit)
+        self._model_worker.failed.connect(self._model_thread.quit)
+
+        self.filter_bar.refresh_model_status(False, downloading=True)
+        self.statusBar().showMessage("正在下载物体识别模型…")
+        self._model_thread.start()
+
+    def _on_model_download_progress(self, downloaded: int, total: int) -> None:
+        if self._closing:
+            return
+        pct = int(downloaded * 100 / total) if total > 0 else None
+        self.filter_bar.refresh_model_status(False, downloading=True, progress_pct=pct)
+
+    def _on_model_download_finished(self, _path: object) -> None:
+        self._model_cancel_event = None
+        if self._closing:
+            return
+        self.filter_bar.refresh_model_status(True)
+        self.statusBar().showMessage("物体识别模型下载完成，已可立即使用", 5000)
+
+    def _on_model_download_failed(self, message: str) -> None:
+        self._model_cancel_event = None
+        if self._closing:
+            return
+        self.filter_bar.refresh_model_status(False)
+        self.statusBar().showMessage("物体识别模型下载失败", 5000)
+        if message and message != "YOLO model download cancelled":
+            QMessageBox.warning(self, "模型下载失败", message)
+
+    def _stop_model_download(self) -> None:
+        if self._model_cancel_event is not None:
+            self._model_cancel_event.set()
+        if self._model_worker is not None:
+            for sig in (
+                self._model_worker.progress,
+                self._model_worker.finished,
+                self._model_worker.failed,
+            ):
+                try:
+                    sig.disconnect()
+                except RuntimeError:
+                    pass
+        if self._model_thread is not None and self._model_thread.isRunning():
+            self._model_thread.quit()
+            if not self._model_thread.wait(3000):
+                self._model_thread.setParent(None)
+
     def _on_scan_batch_saved(self, root_id: int) -> None:
         roots = self.db.list_roots()
         self.filter_bar.set_roots(roots, select_root_id=root_id)
@@ -1154,6 +1249,8 @@ class MainWindow(QMainWindow):
             apply_dark_title_bar(self)
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        self._closing = True
+        self._stop_model_download()
         self._pending_scan = None
         self._scan_queue.clear()
         self._user_cancelled_scan = True

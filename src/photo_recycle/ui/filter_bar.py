@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from photo_recycle.config import QualityThresholds
+from photo_recycle.config import YOLO_MODEL_FILENAME, QualityThresholds, get_models_dir
 from photo_recycle.core.vision_ai import is_vision_available
 from photo_recycle.models.types import FilterCriteria, ScanRoot
 from photo_recycle.ui.theme import format_bytes
@@ -45,6 +45,7 @@ class FilterBar(QWidget):
     open_quarantine_requested = Signal()
     cleanup_requested = Signal()
     cleanup_non_kept_requested = Signal()
+    download_model_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -80,6 +81,7 @@ class FilterBar(QWidget):
         self._search_timer.timeout.connect(self._emit_criteria)
 
         self._build_ui()
+        self.refresh_model_status((get_models_dir() / YOLO_MODEL_FILENAME).is_file())
 
     def _build_ui(self) -> None:
         root_layout = QVBoxLayout(self)
@@ -305,6 +307,11 @@ class FilterBar(QWidget):
         self.chk_hide_paired_jpg.toggled.connect(self._emit_criteria)
         cfg_row.addWidget(self.chk_hide_paired_jpg)
 
+        self.btn_yolo_model = QPushButton()
+        self.btn_yolo_model.setToolTip("下载 YOLOv8n ONNX 物体识别模型（约 12MB），用于主体焦点检测")
+        self.btn_yolo_model.clicked.connect(self.download_model_requested)
+        cfg_row.addWidget(self.btn_yolo_model)
+
         cfg_row.addStretch(1)
 
         btn_reset_th = QPushButton("重置默认阈值")
@@ -368,6 +375,28 @@ class FilterBar(QWidget):
     def _toggle_threshold_panel(self, checked: bool) -> None:
         self.threshold_panel.setVisible(checked)
         self.btn_toggle_sliders.setText("设置与阈值 ▴" if checked else "设置与阈值 ▾")
+
+    def refresh_model_status(
+        self,
+        available: bool,
+        provider_badge: str = "",
+        *,
+        downloading: bool = False,
+        progress_pct: int | None = None,
+    ) -> None:
+        """Update the YOLO model button text and enabled state."""
+        if downloading:
+            text = f"下载中… {progress_pct}%" if progress_pct is not None else "下载中…"
+            self.btn_yolo_model.setText(text)
+            self.btn_yolo_model.setEnabled(False)
+            return
+        if available:
+            text = f"YOLO 模型: 已就绪 ({provider_badge})" if provider_badge else "YOLO 模型: 已就绪"
+            self.btn_yolo_model.setText(text)
+            self.btn_yolo_model.setEnabled(False)
+            return
+        self.btn_yolo_model.setText("下载物体识别模型 (~12MB)")
+        self.btn_yolo_model.setEnabled(True)
 
     def _on_vision_toggled(self, checked: bool) -> None:
         self._thresholds.enable_apple_vision = checked
