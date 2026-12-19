@@ -92,6 +92,7 @@ class _ScanWorker(QObject):
         *,
         target_dir: Path | None = None,
         recursive: bool = True,
+        force: bool = False,
     ) -> None:
         super().__init__()
         self.scanner = scanner
@@ -99,6 +100,7 @@ class _ScanWorker(QObject):
         self.workers_override = workers_override
         self.target_dir = target_dir
         self.recursive = recursive
+        self.force = force
 
     def run(self) -> None:
         result = self.scanner.scan_directory(
@@ -108,6 +110,7 @@ class _ScanWorker(QObject):
             on_batch_saved=lambda rid: self.batch_saved.emit(rid),
             target_dir=self.target_dir,
             recursive=self.recursive,
+            force=self.force,
         )
         self.finished.emit(result)
 
@@ -155,8 +158,8 @@ class MainWindow(QMainWindow):
         self._active_root_path: Path | None = None
         self._selected_folder: Path | None = None
         self._selected_folders: list[Path] = []
-        self._pending_scan: tuple[Path, Path, bool] | None = None
-        self._scan_queue: list[tuple[Path, Path, bool]] = []
+        self._pending_scan: tuple[Path, Path, bool, bool] | None = None
+        self._scan_queue: list[tuple[Path, Path, bool, bool]] = []
         self._batch_total: int = 0
         self._batch_done: int = 0
         self._user_cancelled_scan: bool = False
@@ -207,6 +210,7 @@ class MainWindow(QMainWindow):
         self.filter_bar.mark_dng_keep.connect(self._on_mark_dng_keep)
         self.filter_bar.clear_reject_marks.connect(self._on_clear_reject_marks)
         self.filter_bar.sync_portable_requested.connect(self._on_manual_sync_portable)
+        self.filter_bar.force_reanalyze_requested.connect(self._on_force_reanalyze_current)
         self.filter_bar.open_quarantine_requested.connect(self._on_open_quarantine)
         self.filter_bar.cleanup_requested.connect(self._on_open_cleanup_dialog)
         self.filter_bar.cleanup_non_kept_requested.connect(self._on_open_cleanup_non_kept_dialog)
@@ -221,6 +225,7 @@ class MainWindow(QMainWindow):
         self.folder_panel.folder_selected.connect(self._on_folder_clicked)
         self.folder_panel.folders_selection_changed.connect(self._on_folders_selection_changed)
         self.folder_panel.batch_analyze_requested.connect(self._on_batch_analyze_requested)
+        self.folder_panel.force_reanalyze_requested.connect(self._on_folder_force_reanalyze_requested)
         self.folder_panel.include_subdirs_changed.connect(self._on_include_subdirs_toggled)
 
         # Virtualized thumbnail grid (Shift range + Cmd/Ctrl multi-select)
@@ -575,9 +580,24 @@ class MainWindow(QMainWindow):
         rec = bool(recursive_override) if recursive_override is not None else None
         self.start_batch_scan(paths, recursive=rec)
 
-    def start_batch_scan(self, folders: Sequence[Path], *, recursive: bool | None = None) -> None:
-        """Queue sequential incremental analysis across multiple selected folders."""
-        rec_flag = self.folder_panel.include_subdirs() if recursive is None else bool(recursive)
+    def _on_folder_force_reanalyze_requested(
+        self, paths: list[Path], recursive_override: object
+    ) -> None:
+        rec = bool(recursive_override) if recursive_override is not None else None
+        self.start_batch_scan(paths, recursive=rec, force=True)
+
+    def start_batch_scan(
+        self,
+        folders: Sequence[Path],
+        *,
+        recursive: bool | None = None,
+        force: bool = False,
+    ) -> None:
+        """Queue sequential analysis across multiple selected folders."""
+        if force and recursive is None:
+            rec_flag = True
+        else:
+            rec_flag = self.folder_panel.include_subdirs() if recursive is None else bool(recursive)
         targets = deduplicate_scan_folders(folders, recursive=rec_flag)
         if not targets:
             return
@@ -586,7 +606,7 @@ class MainWindow(QMainWindow):
             self._batch_total = 0
             self._batch_done = 0
             root_dir = self._active_root_path or targets[0]
-            self._request_folder_scan(root_dir, targets[0], rec_flag)
+            self._request_folder_scan(root_dir, targets[0], rec_flag, force=force)
             return
 
         root_dir = self._active_root_path or targets[0]
@@ -594,15 +614,15 @@ class MainWindow(QMainWindow):
         self._user_cancelled_scan = False
         self._batch_total = len(targets)
         self._batch_done = 0
-        self._scan_queue = [(root_dir, targ, rec_flag) for targ in targets]
+        self._scan_queue = [(root_dir, targ, rec_flag, force) for targ in targets]
 
         if self._scan_thread is not None and self._scan_thread.isRunning():
             if self._scanner is not None:
                 self._scanner.cancel()
             return
 
-        r_dir, t_dir, r_flag = self._scan_queue.pop(0)
-        self.start_scan_for_path(r_dir, target_dir=t_dir, recursive=r_flag)
+        r_dir, t_dir, r_flag, f_flag = self._scan_queue.pop(0)
+        self.start_scan_for_path(r_dir, target_dir=t_dir, recursive=r_flag, force=f_flag)
 
     def _on_include_subdirs_toggled(self, checked: bool) -> None:
         self.refresh_grid()
@@ -621,14 +641,31 @@ class MainWindow(QMainWindow):
             self._user_cancelled_scan = True
             self._scanner.cancel()
 
-    def _request_folder_scan(self, root_dir: Path, target_dir: Path, recursive: bool) -> None:
+    def _request_folder_scan(
+        self,
+        root_dir: Path,
+        target_dir: Path,
+        recursive: bool,
+        *,
+        force: bool = False,
+    ) -> None:
         self._user_cancelled_scan = False
         if self._scan_thread is not None and self._scan_thread.isRunning():
-            self._pending_scan = (root_dir, target_dir, recursive)
+            self._pending_scan = (root_dir, target_dir, recursive, force)
             if self._scanner is not None:
                 self._scanner.cancel()
             return
-        self.start_scan_for_path(root_dir, target_dir=target_dir, recursive=recursive)
+        self.start_scan_for_path(root_dir, target_dir=target_dir, recursive=recursive, force=force)
+
+    def _on_force_reanalyze_current(self) -> None:
+        if len(self._selected_folders) > 1:
+            self.start_batch_scan(self._selected_folders, force=True)
+            return
+        target = self._selected_folder or self._active_root_path
+        if target is None:
+            return
+        root_dir = self._active_root_path or target
+        self._request_folder_scan(root_dir, target, True, force=True)
 
     def _on_start_scan(self) -> None:
         if len(self._selected_folders) > 1:
@@ -653,6 +690,7 @@ class MainWindow(QMainWindow):
         *,
         target_dir: Path | None = None,
         recursive: bool = True,
+        force: bool = False,
     ) -> None:
         if self._scan_thread is not None and self._scan_thread.isRunning():
             return
@@ -673,6 +711,7 @@ class MainWindow(QMainWindow):
             workers,
             target_dir=scan_target,
             recursive=recursive,
+            force=force,
         )
         self._scan_worker.moveToThread(self._scan_thread)
 
@@ -836,16 +875,16 @@ class MainWindow(QMainWindow):
             self._scan_queue.clear()
             self._batch_total = 0
             self._batch_done = 0
-            root_d, targ_d, rec_flag = self._pending_scan
+            root_d, targ_d, rec_flag, f_flag = self._pending_scan
             self._pending_scan = None
-            self.start_scan_for_path(root_d, target_dir=targ_d, recursive=rec_flag)
+            self.start_scan_for_path(root_d, target_dir=targ_d, recursive=rec_flag, force=f_flag)
             return
 
         if self._scan_queue:
             if prog.phase != "cancelled":
                 self._batch_done += 1
-            root_d, targ_d, rec_flag = self._scan_queue.pop(0)
-            self.start_scan_for_path(root_d, target_dir=targ_d, recursive=rec_flag)
+            root_d, targ_d, rec_flag, f_flag = self._scan_queue.pop(0)
+            self.start_scan_for_path(root_d, target_dir=targ_d, recursive=rec_flag, force=f_flag)
             return
 
         if self._batch_total > 1:

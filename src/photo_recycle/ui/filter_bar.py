@@ -47,6 +47,7 @@ class FilterBar(QWidget):
     cleanup_requested = Signal()
     cleanup_non_kept_requested = Signal()
     download_model_requested = Signal()
+    force_reanalyze_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -251,6 +252,15 @@ class FilterBar(QWidget):
         self.btn_clear_reject = QAction("清空待删标记", self)
         self.btn_clear_reject.triggered.connect(self.clear_reject_marks)
         batch_menu.addAction(self.btn_clear_reject)
+
+        batch_menu.addSeparator()
+
+        self.btn_force_reanalyze = QAction("强制重新分析当前目录", self)
+        self.btn_force_reanalyze.setToolTip(
+            "重新解码并重算画质/AI/焦点与聚类；保留已标记的“保留/待删”状态"
+        )
+        self.btn_force_reanalyze.triggered.connect(self.force_reanalyze_requested)
+        batch_menu.addAction(self.btn_force_reanalyze)
 
         batch_menu.addSeparator()
 
@@ -536,6 +546,7 @@ class FilterBar(QWidget):
     def set_scanning_state(self, active: bool, paused: bool = False) -> None:
         self.btn_choose_dir.setEnabled(not active)
         self.btn_scan.setEnabled(not active)
+        self.btn_force_reanalyze.setEnabled(not active)
         self.btn_pause.setVisible(active)
         self.btn_pause.setEnabled(active)
         self.btn_cancel.setVisible(active)

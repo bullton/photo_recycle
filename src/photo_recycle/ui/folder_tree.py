@@ -120,6 +120,7 @@ class FolderTreePanel(QWidget):
     folder_selected = Signal(object)  # Path (plain single click)
     folders_selection_changed = Signal(list)  # list[Path]
     batch_analyze_requested = Signal(list, object)  # list[Path], bool | None (recursive override)
+    force_reanalyze_requested = Signal(list, object)  # list[Path], bool | None (recursive override)
     include_subdirs_changed = Signal(bool)
     refresh_requested = Signal()
 
@@ -459,6 +460,21 @@ class FolderTreePanel(QWidget):
             act_rec = menu.addAction("分析当前文件夹（含全部子目录）")
         act_cur.triggered.connect(lambda: self.batch_analyze_requested.emit(paths, None))
         act_rec.triggered.connect(lambda: self.batch_analyze_requested.emit(paths, True))
+
+        menu.addSeparator()
+        if len(paths) > 1:
+            act_force_cur = menu.addAction(f"强制重新分析选中的 {len(paths)} 个文件夹")
+            act_force_rec = menu.addAction(f"强制重新分析选中的 {len(paths)} 个文件夹（含全部子目录）")
+        else:
+            act_force_cur = menu.addAction("强制重新分析当前文件夹")
+            act_force_rec = menu.addAction("强制重新分析当前文件夹（含全部子目录）")
+        act_force_cur.triggered.connect(
+            lambda _checked=False, ps=paths: self.force_reanalyze_requested.emit(ps, None)
+        )
+        act_force_rec.triggered.connect(
+            lambda _checked=False, ps=paths: self.force_reanalyze_requested.emit(ps, True)
+        )
+
         if len(paths) == 1:
             target_dir = paths[0]
             menu.addSeparator()

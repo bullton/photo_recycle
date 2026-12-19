@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from PySide6.QtCore import QPoint
+
 from photo_recycle.config import QualityThresholds
 from photo_recycle.core.scanner import PhotoScanner
-from photo_recycle.models.types import FilterCriteria
+from photo_recycle.models.types import FilterCriteria, ReviewStatus
 from photo_recycle.storage.database import PhotoDatabase
 from photo_recycle.storage.thumb_cache import ThumbCache
+from photo_recycle.ui import folder_tree as folder_tree_module
 from photo_recycle.ui.main_window import MainWindow
 from tests.conftest import make_sharp_rgb, save_rgb_as_jpg
 
@@ -188,3 +191,161 @@ def test_folder_tree_star_status_indicators(
     for folder in (root, day1, day2, empty_dir):
         assert win2.folder_panel.folder_status(folder) == "full"
     win2.close()
+
+
+class _FakeMenu:
+    created: list["_FakeMenu"] = []
+
+    def __init__(self, *_args, **_kwargs) -> None:
+        self.labels: list[str] = []
+        self._actions: dict[str, object] = {}
+        _FakeMenu.created.append(self)
+
+    def addAction(self, text=None):
+        from PySide6.QtGui import QAction
+
+        action = QAction(text, None)
+        self.labels.append(text)
+        self._actions[text] = action
+        return action
+
+    def addSeparator(self) -> None:
+        return None
+
+    def exec(self, *_args, **_kwargs) -> None:
+        return None
+
+    def trigger(self, label: str) -> None:
+        self._actions[label].trigger()
+
+
+def test_force_reanalyze_preserves_keep_reject_and_reprocesses_unchanged(
+    db_and_cache: tuple[PhotoDatabase, ThumbCache],
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    db, cache = db_and_cache
+    root = tmp_path / "force_root"
+    root.mkdir()
+    sibling = root / "Sibling"
+    sibling.mkdir()
+    save_rgb_as_jpg(make_sharp_rgb(seed=1), root / "a.jpg")
+    save_rgb_as_jpg(make_sharp_rgb(seed=2), root / "b.jpg")
+    save_rgb_as_jpg(make_sharp_rgb(seed=3), sibling / "c.jpg")
+
+    scanner = PhotoScanner(db, cache, QualityThresholds())
+
+    first = scanner.scan_directory(root, workers_override=2, target_dir=root, recursive=False)
+    assert first.processed == 2
+    assert first.skipped_unchanged == 0
+
+    rid = db.list_roots()[0].id
+    before = db.query_photos(FilterCriteria(root_id=rid, dir_path=str(root), include_subdirs=False))
+    by_name = {r.filename: r for r in before}
+    assert set(by_name) == {"a.jpg", "b.jpg"}
+    db.set_review_status([by_name["a.jpg"].id], ReviewStatus.KEEP)
+    db.set_review_status([by_name["b.jpg"].id], ReviewStatus.REJECT)
+
+    unchanged = scanner.scan_directory(root, workers_override=2, target_dir=root, recursive=False)
+    assert unchanged.processed == 0
+    assert unchanged.skipped_unchanged == 2
+
+    save_calls: list[str] = []
+    original_save = cache.save_rgb
+
+    def spy_save(key: str, rgb) -> None:
+        save_calls.append(key)
+        original_save(key, rgb)
+
+    monkeypatch.setattr(cache, "save_rgb", spy_save)
+
+    forced = scanner.scan_directory(
+        root, workers_override=2, target_dir=root, recursive=False, force=True
+    )
+    assert forced.processed == 2
+    assert forced.skipped_unchanged == 0
+    assert len(save_calls) == 2
+
+    after = db.query_photos(FilterCriteria(root_id=rid, dir_path=str(root), include_subdirs=False))
+    after_by_name = {r.filename: r for r in after}
+    assert set(after_by_name) == {"a.jpg", "b.jpg"}
+    assert after_by_name["a.jpg"].id == by_name["a.jpg"].id
+    assert after_by_name["b.jpg"].id == by_name["b.jpg"].id
+    assert after_by_name["a.jpg"].review_status == ReviewStatus.KEEP
+    assert after_by_name["b.jpg"].review_status == ReviewStatus.REJECT
+
+    forced_again = scanner.scan_directory(
+        root, workers_override=2, target_dir=root, recursive=False, force=True
+    )
+    assert forced_again.processed == 2
+    assert forced_again.skipped_unchanged == 0
+
+
+def test_force_reanalyze_entry_points_and_scanning_state(
+    qtbot,
+    db_and_cache: tuple[PhotoDatabase, ThumbCache],
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    db, cache = db_and_cache
+    root = tmp_path / "menu_root"
+    day1 = root / "Day1"
+    day2 = root / "Day2"
+    for d in (root, day1, day2):
+        d.mkdir(parents=True, exist_ok=True)
+    save_rgb_as_jpg(make_sharp_rgb(seed=10), day1 / "d1.jpg")
+    save_rgb_as_jpg(make_sharp_rgb(seed=11), day2 / "d2.jpg")
+
+    win = MainWindow(db=db, thumb_cache=cache)
+    qtbot.addWidget(win)
+    win.open_root_folder(root)
+    fp = win.folder_panel
+
+    calls: list[tuple[list[Path], bool | None, bool]] = []
+
+    def fake_start_batch(folders, *, recursive=None, force=False) -> None:
+        calls.append(([Path(p) for p in folders], recursive, force))
+
+    request_calls: list[tuple[Path, bool, bool]] = []
+
+    def fake_request_folder(root_dir, target_dir, recursive, *, force=False) -> None:
+        request_calls.append((Path(target_dir), recursive, force))
+
+    monkeypatch.setattr(win, "start_batch_scan", fake_start_batch)
+    monkeypatch.setattr(win, "_request_folder_scan", fake_request_folder)
+
+    btn = win.filter_bar.btn_force_reanalyze
+    assert btn is not None
+    btn.trigger()
+    assert request_calls[-1] == (root.resolve(), True, True)
+    assert calls == []
+
+    assert fp.select_folder_by_path(day1, emit_signal=True) is True
+    qtbot.waitUntil(btn.isEnabled, timeout=2000)
+    btn.trigger()
+    assert request_calls[-1] == (day1.resolve(), True, True)
+
+    win.filter_bar.set_scanning_state(active=True)
+    assert btn.isEnabled() is False
+    win.filter_bar.set_scanning_state(active=False)
+    assert btn.isEnabled() is True
+
+    monkeypatch.setattr(folder_tree_module, "QMenu", _FakeMenu)
+    _FakeMenu.created.clear()
+    fp._on_context_menu(QPoint(-1, -1))
+    single_menu = _FakeMenu.created[-1]
+    assert "强制重新分析当前文件夹" in single_menu.labels
+    assert "强制重新分析当前文件夹（含全部子目录）" in single_menu.labels
+    single_menu.trigger("强制重新分析当前文件夹")
+    assert calls[-1] == ([day1.resolve()], None, True)
+
+    assert len(fp.select_folders_by_paths([day1, day2])) == 2
+    fp._on_context_menu(QPoint(-1, -1))
+    multi_menu = _FakeMenu.created[-1]
+    assert "强制重新分析选中的 2 个文件夹" in multi_menu.labels
+    assert "强制重新分析选中的 2 个文件夹（含全部子目录）" in multi_menu.labels
+    multi_menu.trigger("强制重新分析选中的 2 个文件夹（含全部子目录）")
+    assert calls[-1][1] is True
+    assert calls[-1][2] is True
+    assert {p.name for p in calls[-1][0]} == {"Day1", "Day2"}
+    win.close()

@@ -83,7 +83,13 @@ class PhotoScanner:
                 return False
         return not self._cancel_event.is_set()
 
-    def _analyze_one(self, root_id: int, asset: DiscoveredAsset) -> PhotoRecord | None:
+    def _analyze_one(
+        self,
+        root_id: int,
+        asset: DiscoveredAsset,
+        *,
+        force: bool = False,
+    ) -> PhotoRecord | None:
         """Decode, evaluate quality, generate WebP thumb, and construct PhotoRecord."""
         if self._cancel_event.is_set():
             return None
@@ -94,7 +100,7 @@ class PhotoScanner:
                 mtime_fallback=asset.mtime_ns / 1_000_000_000.0,
                 sidecars=asset.sidecars,
             )
-            if not self.thumb_cache.exists(thumb_key):
+            if force or not self.thumb_cache.exists(thumb_key):
                 self.thumb_cache.save_rgb(thumb_key, rgb)
 
             safe_shutter = is_safe_shutter_risk(exif.focal_length_mm, exif.exposure_time_sec)
@@ -263,8 +269,9 @@ class PhotoScanner:
         *,
         target_dir: Path | None = None,
         recursive: bool = True,
+        force: bool = False,
     ) -> ScanProgress:
-        """Scan root_dir (or target_dir) incrementally, optionally recursing into subdirectories."""
+        """Scan root_dir (or target_dir) incrementally, optionally forcing re-analysis of every asset."""
         self._cancel_event.clear()
         self._pause_event.set()
         start_ts = time.monotonic()
@@ -341,7 +348,7 @@ class PhotoScanner:
         )
 
         for asset in all_assets:
-            prev = existing.get(asset.path)
+            prev = None if force else existing.get(asset.path)
             if prev is not None:
                 prev_size, prev_mtime, prev_status, prev_review, prev_rating_checked, prev_vision_checked, row_id = prev
                 thumb_key = self.thumb_cache.make_key(asset.path, asset.mtime_ns, asset.file_size)
@@ -475,7 +482,7 @@ class PhotoScanner:
                     a = next(asset_iter, None)
                     if a is None:
                         break
-                    fut = pool.submit(self._analyze_one, root_id, a)
+                    fut = pool.submit(self._analyze_one, root_id, a, force=force)
                     inflight[fut] = a
 
                 while inflight:
@@ -523,7 +530,7 @@ class PhotoScanner:
                         if not self._cancel_event.is_set():
                             nxt = next(asset_iter, None)
                             if nxt is not None:
-                                inflight[pool.submit(self._analyze_one, root_id, nxt)] = nxt
+                                inflight[pool.submit(self._analyze_one, root_id, nxt, force=force)] = nxt
 
                 if batch:
                     self.db.upsert_photos_batch(batch)
