@@ -1,6 +1,6 @@
 # PhotoRecycle Sprint 任务看板（Sprint Board）
 
-> **当前阶段**：Sprint 3（M3 + M4 + US-15）全部 `Done`；M5 前聚焦增强 `US-16`（`Review`）──▶ `US-17`（`Review`）已实现待验收
+> **当前阶段**：Sprint 3（M3 + M4 + US-15）及 M5 前聚焦增强（`US-16` / `US-17`）全部 `Done`；待规划 **M5（打包与文档，`W5-1`~`W5-2`）**
 > **参考规划文档**：[WINDOWS_ADAPTATION_PLAN.md](../docs/WINDOWS_ADAPTATION_PLAN.md)（M0–M2 已完成）、[PRODUCT_ROADMAP.md](../docs/PRODUCT_ROADMAP.md)  
 > **流程规范真相源**：[rules.md](rules.md)
 
@@ -86,8 +86,8 @@ US-11 (W3-1) ──▶ US-12 (W3-2) ──▶ US-13 (W4-1) ──▶ US-14 (W4-2
 
 | Story ID | 标题 | 优先级 | 负责角色 | 状态 | 返工次数 | Spec | Review | 备注 |
 | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| `US-16` | 增强人眼远景聚焦、YuNet 一键下载与通用主体合焦平面 100% 定位 | P1 | Developer | `Review` | 0 | [US-16.md](specs/US-16.md) | - | 跨平台共用（Layer 1）；5 文件；零新依赖、无 Gate 2 变更；已实现人物 ROI 人眼、通用显著性主体框、升级合焦网格、YuNet 联动下载，验收 `31 passed` |
-| `US-17` | 接入鸟眼（CUB-200）与常见动物眼（RTMPose AP-10K）专用 ONNX 识别引擎 | P1 | Tech Lead → Developer | `Review` | 0 | [US-17.md](specs/US-17.md) | - | 跨平台共用（Layer 1）；6 小文件；依赖：`US-16`；已实现鸟眼/动物眼 ONNX 解码、ZIP 安全解压、YOLO/Vision 级联回落与双下载入口，验收 `34 passed` |
+| `US-16` | 增强人眼远景聚焦、YuNet 一键下载与通用主体合焦平面 100% 定位 | P1 | Done (PO Accepted) | `Done` | 0 | [US-16.md](specs/US-16.md) | [REV-16.md](reviews/REV-16.md) | 跨平台共用（Layer 1）；5 文件；零新依赖、无 Gate 2 变更；独立 QA `PASS`（`36 passed`），PO 已验收关闭 |
+| `US-17` | 接入鸟眼（CUB-200）与常见动物眼（RTMPose AP-10K）专用 ONNX 识别引擎 | P1 | Done (PO Accepted) | `Done` | 0 | [US-17.md](specs/US-17.md) | [REV-17.md](reviews/REV-17.md) | 跨平台共用（Layer 1）；6 小文件；依赖：`US-16`；独立 QA `PASS`（`36 passed`），PO 已验收关闭 |
 
 ### 串行执行依赖链
 ```text
@@ -120,6 +120,9 @@ US-16 (人眼 + 通用主体合焦) ──▶ US-17 (鸟眼 + 动物眼 ONNX)
 | 2026-12-19 | **缺陷修复** | `US-15` | 按 REV-15 清单完成修复：D-1 移除 `force` 对 `recursive=None` 的递归强制；D-2 无目标时调用 `_on_browse_dir()`；D-3 强制扫描状态显示“正在强制重新分析”；D-4 测试名对齐 AC-4；D-5 FilterBar 入口遵循 `include_subdirs()`；回归验收 `10 passed`。 | ✅ 已关闭 |
 | 2026-12-19 | **Gate 4（Sprint 3 里程碑 + US-15）** | `US-12`~`US-15` | `US-12`/`US-14`/`US-15` 缺陷修复全部核验通过，与 `US-13` 一并完成聚合回归（`37 passed`），PO 已确认验收关闭（Sprint 3 M3/M4 + US-15 收官）。 | ✅ 已关闭 |
 | 2026-12-19 | **Gate 1（M5 前增补）** | `US-16`, `US-17` | PO 已确认并批准 `US-16`、`US-17` 串行执行（模型均仅运行期按需下载，不打进仓库/安装包）。 | ✅ 已关闭 |
+| 2026-12-20 | **QA 复核（M5 前增补）** | `US-16` | 第 1 轮独立 QA 为 `PASS`（[REV-16.md](reviews/REV-16.md)，验收命令 `36 passed`，5 文件边界/零新依赖/无 Schema 变更合规），仅 1 条非阻塞 Minor（D-1 YuNet 原子替换后 `.tmp` 兜底清理建议）。 | ✅ 已关闭 |
+| 2026-12-20 | **QA 复核（M5 前增补）** | `US-17` | 第 1 轮独立 QA 为 `PASS`（[REV-17.md](reviews/REV-17.md)，验收命令 `36 passed`，6 文件边界/零新依赖/ZIP 防穿越合规），仅 1 条非阻塞 Minor（D-1 鸟眼下载 `.tmp` 兜底清理建议）。 | ✅ 已关闭 |
+| 2026-12-20 | **Gate 4（M5 前增补收官）** | `US-16`, `US-17` | `US-16`（[REV-16.md](reviews/REV-16.md): `PASS`）与 `US-17`（[REV-17.md](reviews/REV-17.md): `PASS`）均一次通过独立 QA（聚合回归 `36 passed`），PO 已确认验收关闭。 | ✅ 已关闭 |
 
 ---
 
@@ -130,6 +133,6 @@ US-16 (人眼 + 通用主体合焦) ──▶ US-17 (鸟眼 + 动物眼 ONNX)
 - **M3（ONNX GPU 加速与下载，P1）**：✅ 已完成（Sprint 3：`US-11`、`US-12` 全部 `Done`）
 - **M4（跨平台人像 AI 补齐，P1）**：✅ 已完成（Sprint 3：`US-13`、`US-14` 全部 `Done`）
 - **US-15（强制重分析增补，P1）**：✅ 已完成（`Done`）
-- **US-16（人眼远景 + YuNet 下载 + 通用主体合焦 100% 定位，P1）**：🔍 `Review`（已实现，待 QA 验收）
-- **US-17（鸟眼 CUB-200 + 动物眼 RTMPose AP-10K 专用 ONNX，P1）**：🔍 `Review`（已实现，待 QA 验收）
+- **US-16（人眼远景 + YuNet 下载 + 通用主体合焦 100% 定位，P1）**：✅ 已完成（`Done`）
+- **US-17（鸟眼 CUB-200 + 动物眼 RTMPose AP-10K 专用 ONNX，P1）**：✅ 已完成（`Done`）
 - **M5（打包与文档，P2）**：`W5-1`~`W5-2`
