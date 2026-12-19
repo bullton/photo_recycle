@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 
 from photo_recycle.config import YOLO_MODEL_FILENAME, YOLO_MODEL_URL, get_models_dir
+from photo_recycle.core.ai.ort_provider import create_ort_session
 
 COCO_ZH_LABELS: tuple[str, ...] = (
     "人物", "自行车", "汽车", "摩托车", "飞机", "公交车", "火车", "卡车", "船",
@@ -205,7 +206,9 @@ class YoloObjectDetector:
     def __init__(self, model_path: Path | None = None) -> None:
         self._explicit_path = model_path
         self._lock = threading.Lock()
+        self._infer_lock = threading.Lock()
         self._session = None
+        self._active_provider: str = ""
         self._input_name: str = ""
         self._input_h: int = 640
         self._input_w: int = 640
@@ -229,22 +232,31 @@ class YoloObjectDetector:
             if not model_path.is_file():
                 return False
             try:
-                import onnxruntime as ort
-
-                opts = ort.SessionOptions()
-                opts.intra_op_num_threads = 2
-                opts.inter_op_num_threads = 1
-                sess = ort.InferenceSession(str(model_path), sess_options=opts, providers=["CPUExecutionProvider"])
+                sess, active_provider = create_ort_session(model_path, intra_threads=2, inter_threads=1)
                 inp = sess.get_inputs()[0]
                 shape = inp.shape
                 self._input_name = inp.name
                 self._input_h = int(shape[2]) if len(shape) >= 4 and isinstance(shape[2], int) else 640
                 self._input_w = int(shape[3]) if len(shape) >= 4 and isinstance(shape[3], int) else 640
+                self._active_provider = active_provider
                 self._session = sess
                 return True
             except Exception:
                 self._session = None
+                self._active_provider = ""
                 return False
+
+    @property
+    def active_provider(self) -> str:
+        """Return active ONNX Runtime provider name (or '' if not loaded)."""
+        return self._active_provider
+
+    def reset_load_state(self) -> None:
+        """Reset load flag & cached session under lock so a newly downloaded model loads immediately."""
+        with self._lock:
+            self._session = None
+            self._active_provider = ""
+            self._load_attempted = False
 
     def is_available(self) -> bool:
         return self._ensure_loaded()
@@ -261,7 +273,11 @@ class YoloObjectDetector:
         blob = np.transpose(blob, (2, 0, 1))[np.newaxis, ...]
 
         try:
-            outputs = self._session.run(None, {self._input_name: blob})
+            if self._active_provider == "DmlExecutionProvider":
+                with self._infer_lock:
+                    outputs = self._session.run(None, {self._input_name: blob})
+            else:
+                outputs = self._session.run(None, {self._input_name: blob})
         except Exception:
             return []
         if not outputs:
