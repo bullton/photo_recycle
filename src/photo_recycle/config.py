@@ -111,17 +111,42 @@ def _migrate_legacy_cache_once(target_dir: Path) -> None:
                     pass
 
 
+def _is_dir_writable(dir_path: Path) -> bool:
+    """Create dir_path if needed and probe write/delete permission via a temp file."""
+    probe = dir_path / f".write_test_{os.getpid()}"
+    try:
+        dir_path.mkdir(parents=True, exist_ok=True)
+        probe.write_bytes(b"")
+        probe.unlink()
+        return True
+    except OSError:
+        try:
+            probe.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return False
+
+
 def get_cache_dir() -> Path:
-    """Return runtime data directory (<app_dir>/data by default; honors PHOTO_RECYCLE_CACHE_DIR)."""
+    """
+    Return runtime data directory.
+    Priority:
+      1. PHOTO_RECYCLE_CACHE_DIR env override
+      2. <app_dir>/data if writable (runs _migrate_legacy_cache_once)
+      3. <_legacy_user_cache_dir()>/data fallback when app_dir is read-only
+    """
     override = os.environ.get("PHOTO_RECYCLE_CACHE_DIR", "").strip()
     if override:
         base = Path(override).expanduser()
         base.mkdir(parents=True, exist_ok=True)
         return base
-    base = get_app_dir() / "data"
-    base.mkdir(parents=True, exist_ok=True)
-    _migrate_legacy_cache_once(base)
-    return base
+    app_data = get_app_dir() / "data"
+    if _is_dir_writable(app_data):
+        _migrate_legacy_cache_once(app_data)
+        return app_data
+    fallback = _legacy_user_cache_dir() / "data"
+    fallback.mkdir(parents=True, exist_ok=True)
+    return fallback
 
 
 def get_db_path() -> Path:

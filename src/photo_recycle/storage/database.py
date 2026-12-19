@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Callable, Sequence, TypeVar
 
 from photo_recycle.config import QualityThresholds, get_db_path
+from photo_recycle.core.win_fs import normalize_display_path
 from photo_recycle.models.types import (
     DefectFlag,
     DeletionLogEntry,
@@ -43,7 +44,7 @@ def _dir_scope_clause(
     for p in raw_list:
         if not p:
             continue
-        norm = str(Path(p).expanduser().resolve())
+        norm = normalize_display_path(Path(p).expanduser().resolve())
         if norm not in seen:
             seen.add(norm)
             norms.append(norm)
@@ -60,7 +61,7 @@ def _dir_scope_clause(
     sub_clauses: list[str] = []
     params: list[object] = []
     for norm in norms:
-        base = norm.rstrip(os.sep) + os.sep
+        base = norm if norm.endswith(os.sep) else (norm + os.sep)
         escaped = base.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         sub_clauses.append(f"({col} = ? OR {col} LIKE ? ESCAPE '\\')")
         params.extend((norm, escaped))
@@ -300,7 +301,7 @@ class PhotoDatabase:
 
     def get_or_create_root(self, path: str, volume_info: VolumeInfo) -> int:
         """Register or update a scan root and return its row id."""
-        norm_path = str(Path(path).resolve())
+        norm_path = normalize_display_path(Path(path).expanduser().resolve())
         with self._lock:
             cur = self._conn.cursor()
             cur.execute(

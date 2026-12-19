@@ -6,12 +6,20 @@ import base64
 import gzip
 import json
 import os
+import posixpath
+import sys
 import tempfile
 import time
 from pathlib import Path, PurePosixPath
 
 from photo_recycle.config import PORTABLE_DATA_DIR_NAME, PORTABLE_INDEX_FILENAME
-from photo_recycle.core.win_fs import atomic_replace_safe, to_fs_path, unlink_safe
+from photo_recycle.core.win_fs import (
+    atomic_replace_safe,
+    normalize_display_path,
+    normalize_path_key,
+    to_fs_path,
+    unlink_safe,
+)
 from photo_recycle.models.types import PhotoRecord, ReviewStatus
 from photo_recycle.storage.database import PhotoDatabase
 from photo_recycle.storage.thumb_cache import ThumbCache
@@ -24,27 +32,53 @@ def get_portable_index_path(root_dir: Path) -> Path:
     return root_dir.expanduser().resolve() / PORTABLE_DATA_DIR_NAME / PORTABLE_INDEX_FILENAME
 
 
-def _to_rel_posix(path_str: str, resolved_root_str: str) -> str | None:
-    """Convert a path string inside resolved_root into a POSIX relative path WITHOUT touching disk/SMB."""
+def _to_rel_posix(
+    path_str: str,
+    resolved_root_str: str,
+    *,
+    platform_override: str | None = None,
+) -> str | None:
+    """Convert path_str under resolved_root_str to POSIX relative path (case-insensitive prefix on Windows, preserving filename casing)."""
     if not path_str:
         return None
-    norm_p = os.path.normpath(path_str)
-    if norm_p == resolved_root_str:
+    plat = sys.platform if platform_override is None else platform_override
+    is_win = plat == "win32"
+    sep = "\\" if is_win else "/"
+
+    if is_win:
+        norm_p = normalize_display_path(path_str, platform_override=platform_override)
+        norm_r = normalize_display_path(resolved_root_str, platform_override=platform_override)
+        key_p = normalize_path_key(norm_p, platform_override=platform_override)
+        key_r = normalize_path_key(norm_r, platform_override=platform_override)
+    elif platform_override is not None:
+        norm_p = posixpath.normpath(path_str)
+        norm_r = posixpath.normpath(resolved_root_str)
+        key_p = norm_p
+        key_r = norm_r
+    else:
+        norm_p = normalize_display_path(path_str)
+        norm_r = normalize_display_path(resolved_root_str)
+        key_p = normalize_path_key(norm_p)
+        key_r = normalize_path_key(norm_r)
+
+    if key_p == key_r:
         return ""
-    prefix = resolved_root_str.rstrip(os.sep) + os.sep
-    if norm_p.startswith(prefix):
-        rel = norm_p[len(prefix) :]
-        return rel.replace(os.sep, "/")
+    prefix_key = key_r if key_r.endswith(sep) else (key_r + sep)
+    if key_p.startswith(prefix_key):
+        rel = norm_p[len(prefix_key) :]
+        return rel.replace("\\", "/") if is_win else rel.replace(sep, "/")
     # Fallback for mixed slash separators or macOS symlink aliases using lexical relpath only
-    try:
-        rel_lex = os.path.relpath(norm_p, resolved_root_str)
-    except ValueError:
-        return None
-    if rel_lex == ".":
-        return ""
-    if rel_lex == ".." or rel_lex.startswith(".." + os.sep):
-        return None
-    return rel_lex.replace(os.sep, "/")
+    if platform_override is None:
+        try:
+            rel_lex = os.path.relpath(norm_p, norm_r)
+        except ValueError:
+            return None
+        if rel_lex == ".":
+            return ""
+        if rel_lex == ".." or rel_lex.startswith(".." + os.sep):
+            return None
+        return rel_lex.replace(os.sep, "/")
+    return None
 
 
 def _from_rel_posix(rel_posix: str, resolved_root: Path) -> Path | None:

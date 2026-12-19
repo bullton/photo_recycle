@@ -424,3 +424,104 @@ def test_thumb_cache_save_uses_atomic_replace_safe(
     assert dest.is_file()
     assert len(calls) == 1
     assert calls[0][1] == dest
+
+
+def test_config_cache_dir_falls_back_when_app_dir_readonly(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import photo_recycle.config as config_mod
+
+    app_dir = tmp_path / "ProgramFiles" / "PhotoRecycle"
+    legacy_dir = tmp_path / "LocalAppData" / "PhotoRecycle"
+    env_override_dir = tmp_path / "EnvCache"
+
+    monkeypatch.setattr(config_mod, "get_app_dir", lambda: app_dir)
+    monkeypatch.setattr(config_mod, "_legacy_user_cache_dir", lambda: legacy_dir)
+    monkeypatch.delenv("PHOTO_RECYCLE_CACHE_DIR", raising=False)
+
+    migrated_calls: list[Path] = []
+    monkeypatch.setattr(config_mod, "_migrate_legacy_cache_once", lambda p: migrated_calls.append(p))
+
+    real_write_bytes = Path.write_bytes
+
+    def _deny_app_data_write(self: Path, data: bytes) -> int:
+        if self.parent == app_dir / "data":
+            raise PermissionError("Read-only installation directory")
+        return real_write_bytes(self, data)
+
+    monkeypatch.setattr(Path, "write_bytes", _deny_app_data_write)
+
+    assert config_mod._is_dir_writable(app_dir / "data") is False
+    assert not list((app_dir / "data").glob(".write_test_*"))
+
+    fallback = config_mod.get_cache_dir()
+    assert fallback == legacy_dir / "data"
+    assert fallback.is_dir()
+    assert migrated_calls == []
+
+    # Env override still has highest priority
+    monkeypatch.setenv("PHOTO_RECYCLE_CACHE_DIR", str(env_override_dir))
+    chosen = config_mod.get_cache_dir()
+    assert chosen == env_override_dir
+    assert chosen.is_dir()
+
+
+def test_portable_index_rel_posix_handles_windows_drive_case_mismatch() -> None:
+    assert (
+        _to_rel_posix(r"d:\Photos\Sub\IMG_01.CR3", r"D:\Photos", platform_override="win32")
+        == "Sub/IMG_01.CR3"
+    )
+    assert (
+        _to_rel_posix(r"d:\Photos\Sub\a.jpg", r"D:\photos", platform_override="win32")
+        == "Sub/a.jpg"
+    )
+    assert (
+        _to_rel_posix(r"d:\Sub\a.jpg", "D:\\", platform_override="win32")
+        == "Sub/a.jpg"
+    )
+    assert _to_rel_posix(r"d:\Photos", r"D:\Photos", platform_override="win32") == ""
+    assert _to_rel_posix(r"D:\Photos2\a.jpg", r"D:\Photos", platform_override="win32") is None
+    assert _to_rel_posix(r"C:\Photos\a.jpg", r"D:\Photos", platform_override="win32") is None
+    assert (
+        _to_rel_posix("/Volumes/Photos/a.jpg", "/Volumes/photos", platform_override="darwin")
+        is None
+    )
+    assert _to_rel_posix("/a/b.jpg", "/", platform_override="posix") == "a/b.jpg"
+
+
+def test_database_dir_scope_clause_windows_drive_root(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import photo_recycle.storage.database as db_mod
+    from photo_recycle.core.win_fs import normalize_display_path as real_norm
+
+    if sys.platform == "win32":
+        sql, params = db_mod._dir_scope_clause("", ["d:\\", "D:\\"], include_subdirs=True)
+        assert sql == "(dir_path = ? OR dir_path LIKE ? ESCAPE '\\')"
+        assert params == ["D:\\", "D:\\\\%"]
+    else:
+        sql_posix, params_posix = db_mod._dir_scope_clause("", "/", include_subdirs=True)
+        assert sql_posix == "(dir_path = ? OR dir_path LIKE ? ESCAPE '\\')"
+        assert params_posix == ["/", "/%"]
+
+        class _FakePath:
+            def __init__(self, raw: str) -> None:
+                self._raw = raw
+
+            def expanduser(self) -> _FakePath:
+                return self
+
+            def resolve(self) -> str:
+                return self._raw
+
+        monkeypatch.setattr(db_mod, "Path", _FakePath)
+        monkeypatch.setattr(db_mod.os, "sep", "\\")
+        monkeypatch.setattr(
+            db_mod,
+            "normalize_display_path",
+            lambda p, **_kw: real_norm(p, platform_override="win32"),
+        )
+        sql, params = db_mod._dir_scope_clause("", ["d:\\", "D:\\"], include_subdirs=True)
+        assert sql == "(dir_path = ? OR dir_path LIKE ? ESCAPE '\\')"
+        assert params == ["D:\\", "D:\\\\%"]
