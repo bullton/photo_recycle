@@ -98,6 +98,76 @@ def get_yunet_model_urls() -> list[str]:
     return ordered
 
 
+BIRD_EYE_MODEL_FILENAME: str = "cub200_keypoint_resnet50_slim_fp16w.onnx"
+BIRD_EYE_MODEL_URL: str = (
+    "https://huggingface.co/jamesphotography/SuperPicky-models/resolve/main/"
+    "cub200_keypoint_resnet50_slim_fp16w.onnx"
+)
+BIRD_EYE_MODEL_MIRROR_URL: str = (
+    "https://hf-mirror.com/jamesphotography/SuperPicky-models/resolve/main/"
+    "cub200_keypoint_resnet50_slim_fp16w.onnx"
+)
+
+
+def get_bird_eye_model_urls() -> list[str]:
+    """Return ordered, deduplicated candidate URLs for the CUB-200 bird-eye model."""
+    urls: list[str] = []
+    endpoint = os.environ.get("PHOTO_RECYCLE_HF_ENDPOINT", "").strip()
+    if endpoint:
+        urls.append(
+            f"{endpoint.rstrip('/')}/jamesphotography/SuperPicky-models/resolve/main/"
+            "cub200_keypoint_resnet50_slim_fp16w.onnx"
+        )
+    urls.extend([BIRD_EYE_MODEL_URL, BIRD_EYE_MODEL_MIRROR_URL])
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for candidate in urls:
+        if candidate and candidate not in seen:
+            seen.add(candidate)
+            ordered.append(candidate)
+    return ordered
+
+
+ANIMAL_EYE_MODEL_FILENAME: str = "rtmpose_ap10k.onnx"
+ANIMAL_EYE_MODEL_ZIP_URL: str = (
+    "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/"
+    "rtmpose-m_simcc-ap10k_pt-aic-coco_210e-256x256-7a041aa1_20230206.zip"
+)
+ANIMAL_EYE_MODEL_HF_URL: str = (
+    "https://huggingface.co/Tau-J/RTMPose/resolve/main/rtmposev1/onnx_sdk/"
+    "rtmpose-m_simcc-ap10k_pt-aic-coco_210e-256x256-7a041aa1_20230206.zip"
+)
+ANIMAL_EYE_MODEL_MIRROR_URL: str = (
+    "https://hf-mirror.com/Tau-J/RTMPose/resolve/main/rtmposev1/onnx_sdk/"
+    "rtmpose-m_simcc-ap10k_pt-aic-coco_210e-256x256-7a041aa1_20230206.zip"
+)
+
+
+def get_animal_eye_model_urls() -> list[str]:
+    """Return ordered, deduplicated candidate ZIP URLs for the RTMPose AP-10K model."""
+    urls: list[str] = []
+    endpoint = os.environ.get("PHOTO_RECYCLE_HF_ENDPOINT", "").strip()
+    if endpoint:
+        urls.append(
+            f"{endpoint.rstrip('/')}/Tau-J/RTMPose/resolve/main/rtmposev1/onnx_sdk/"
+            "rtmpose-m_simcc-ap10k_pt-aic-coco_210e-256x256-7a041aa1_20230206.zip"
+        )
+    urls.extend(
+        [
+            ANIMAL_EYE_MODEL_ZIP_URL,
+            ANIMAL_EYE_MODEL_HF_URL,
+            ANIMAL_EYE_MODEL_MIRROR_URL,
+        ]
+    )
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for candidate in urls:
+        if candidate and candidate not in seen:
+            seen.add(candidate)
+            ordered.append(candidate)
+    return ordered
+
+
 def get_app_dir() -> Path:
     """Return application installation/project root directory."""
     if getattr(sys, "frozen", False):

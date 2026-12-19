@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 from photo_recycle.core.ai import detect_ai_focus_candidates, is_ai_backend_available
+from photo_recycle.core.ai.animal_eye import get_animal_eye_detector, get_bird_eye_detector
 from photo_recycle.core.quality import find_focus_center
 from photo_recycle.core.vision_ai import detect_vision_focus_candidates, is_vision_available
 from photo_recycle.core.yolo_detector import (
@@ -18,6 +19,8 @@ from photo_recycle.core.yolo_detector import (
 from photo_recycle.models.types import FocusResult, VisionMetrics
 
 _PERSON_CLASS_ID = 0
+BIRD_CLASS_ID: int = 14
+MAMMAL_EYE_CLASS_IDS: frozenset[int] = frozenset({15, 16, 17, 18, 19, 20, 21, 22, 23})
 
 
 def _clamp_norm(value: float) -> float:
@@ -69,6 +72,31 @@ def _detect_eye_in_person_box(
         label="人眼",
         source="roi_eye",
         confidence=eye.confidence,
+        box=box,
+    )
+
+
+def _focus_from_onnx_eye(
+    rgb: np.ndarray,
+    box: tuple[float, float, float, float],
+    detector,
+    *,
+    label: str,
+    source: str,
+) -> FocusResult | None:
+    try:
+        eye = detector.detect_eye(rgb, box)
+    except Exception:  # noqa: BLE001 - ONNX eye detection must never break the cascade
+        return None
+    if eye is None:
+        return None
+    fx, fy, confidence = eye
+    return FocusResult(
+        x=_clamp_norm(fx),
+        y=_clamp_norm(fy),
+        label=label,
+        source=source,
+        confidence=float(confidence),
         box=box,
     )
 
@@ -337,6 +365,26 @@ def detect_smart_focus(
                 roi_eye = _detect_eye_in_person_box(rgb, det.box)
                 if roi_eye is not None:
                     return roi_eye
+            if det.class_id == BIRD_CLASS_ID:
+                bird_eye = _focus_from_onnx_eye(
+                    rgb,
+                    det.box,
+                    get_bird_eye_detector(),
+                    label="鸟眼",
+                    source="bird_eye_onnx",
+                )
+                if bird_eye is not None:
+                    return bird_eye
+            elif det.class_id in MAMMAL_EYE_CLASS_IDS:
+                animal_eye = _focus_from_onnx_eye(
+                    rgb,
+                    det.box,
+                    get_animal_eye_detector(),
+                    label=f"{det.label}眼",
+                    source="animal_eye_onnx",
+                )
+                if animal_eye is not None:
+                    return animal_eye
             upper = det.class_id in UPPER_FOCUS_CLASS_IDS
             fx, fy = refine_focus_in_box(rgb, det.box, upper_bias=upper)
             return FocusResult(
@@ -356,6 +404,15 @@ def detect_smart_focus(
                 key=lambda item: item[1] * math.sqrt(max(1e-4, (item[2][2] - item[2][0]) * (item[2][3] - item[2][1]))),
             )
             lbl, conf, box = best_animal
+            vision_animal_eye = _focus_from_onnx_eye(
+                rgb,
+                box,
+                get_animal_eye_detector(),
+                label=f"{lbl}眼",
+                source="animal_eye_onnx",
+            )
+            if vision_animal_eye is not None:
+                return vision_animal_eye
             fx, fy = refine_focus_in_box(rgb, box, upper_bias=True)
             return FocusResult(
                 x=fx,
