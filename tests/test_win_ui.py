@@ -109,3 +109,107 @@ def test_reveal_in_file_manager_builds_windows_explorer_select_args(
 
     monkeypatch.setattr(win_native.subprocess, "Popen", failing_popen)
     assert win_native.reveal_in_file_manager(photo_file, platform_override="win32") is False
+
+
+def test_dark_stylesheet_uses_windows_fonts_and_no_apple_system() -> None:
+    from photo_recycle.ui.theme import (
+        DARK_STYLESHEET,
+        build_dark_stylesheet,
+        format_bytes,
+        get_ui_font_family,
+    )
+
+    assert '"Microsoft YaHei UI"' in get_ui_font_family(platform_override="win32")
+    assert '"PingFang SC"' in get_ui_font_family(platform_override="darwin")
+    assert '"Noto Sans CJK SC"' in get_ui_font_family(platform_override="linux")
+
+    win_qss = build_dark_stylesheet(platform_override="win32")
+    mac_qss = build_dark_stylesheet(platform_override="darwin")
+    linux_qss = build_dark_stylesheet(platform_override="linux")
+
+    assert '"Microsoft YaHei UI"' in win_qss
+    assert '"PingFang SC"' in mac_qss
+    assert '"Noto Sans CJK SC"' in linux_qss
+
+    for qss in (win_qss, mac_qss, linux_qss, DARK_STYLESHEET):
+        assert "-apple-system" not in qss
+        assert "BlinkMacSystemFont" not in qss
+
+    for selector in (
+        "QToolTip",
+        "QComboBox QAbstractItemView",
+        "QHeaderView::section",
+        "QTableWidget",
+        "QCheckBox::indicator",
+        "QRadioButton::indicator",
+        "QScrollBar:horizontal",
+        "PrimaryBtn",
+        "DangerBtn",
+        "KeepBtn",
+        "PhotoGridView",
+        "FolderTreeWidget",
+        "FilterBar",
+        "InspectorPanel",
+        "InspectorTabs",
+    ):
+        assert selector in win_qss, f"Missing selector in QSS: {selector}"
+
+    assert format_bytes(1024) == "1.0 KB"
+
+
+def test_dark_palette_and_fusion_style_applied(qapp) -> None:
+    from PySide6.QtGui import QPalette
+    from PySide6.QtWidgets import QStyleFactory
+
+    from photo_recycle import main as app_main
+    from photo_recycle.ui.theme import build_dark_palette
+
+    palette = build_dark_palette()
+    assert palette.color(QPalette.ColorRole.Window).name().upper() == "#1E1E1E"
+    assert palette.color(QPalette.ColorRole.WindowText).name().upper() == "#E0E0E0"
+    assert palette.color(QPalette.ColorRole.Base).name().upper() == "#1B1B1D"
+    assert palette.color(QPalette.ColorRole.AlternateBase).name().upper() == "#252526"
+    assert palette.color(QPalette.ColorRole.ToolTipBase).name().upper() == "#2B2B30"
+    assert palette.color(QPalette.ColorRole.ToolTipText).name().upper() == "#ECECF0"
+    assert palette.color(QPalette.ColorRole.Text).name().upper() == "#E0E0E0"
+    assert palette.color(QPalette.ColorRole.Button).name().upper() == "#323236"
+    assert palette.color(QPalette.ColorRole.ButtonText).name().upper() == "#E8E8E8"
+    assert palette.color(QPalette.ColorRole.Highlight).name().upper() == "#0E639C"
+    assert palette.color(QPalette.ColorRole.HighlightedText).name().upper() == "#FFFFFF"
+
+    # Verify Fusion style can be instantiated locally without mutating global qapp style/palette
+    prev_style = qapp.style().objectName()
+    fusion = QStyleFactory.create("Fusion")
+    assert fusion is not None
+    assert fusion.objectName().lower() == "fusion"
+    assert qapp.style().objectName() == prev_style
+
+    # Verify main.py guards: PassThrough under win32 before QApplication(), Fusion under != darwin
+    main_source = Path(app_main.__file__).read_text(encoding="utf-8")
+    tree = ast.parse(main_source, filename=str(app_main.__file__))
+    main_fn = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "main"
+    )
+    assert main_source.index("PassThrough") < main_source.index("QApplication(sys.argv)")
+
+    win32_if_blocks = [
+        node
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.If)
+        and "win32" in ast.unparse(node.test)
+        and "PassThrough" in ast.unparse(node)
+    ]
+    assert win32_if_blocks, "PassThrough must be guarded by if sys.platform == 'win32':"
+
+    non_darwin_if_blocks = [
+        node
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.If)
+        and "darwin" in ast.unparse(node.test)
+        and "!=" in ast.unparse(node.test)
+        and "Fusion" in ast.unparse(node)
+        and "build_dark_palette" in ast.unparse(node)
+    ]
+    assert non_darwin_if_blocks, "Fusion + build_dark_palette must be guarded by if sys.platform != 'darwin':"

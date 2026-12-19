@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Sequence
 
 from PySide6.QtCore import QItemSelectionModel, QObject, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut
+from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut, QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QFileDialog,
@@ -42,6 +42,7 @@ from photo_recycle.ui.photo_delegate import PhotoCardDelegate
 from photo_recycle.ui.photo_grid import PhotoGridView
 from photo_recycle.ui.photo_model import PhotoListModel
 from photo_recycle.ui.theme import format_bytes
+from photo_recycle.ui.win_native import apply_dark_title_bar
 
 
 def deduplicate_scan_folders(folders: Sequence[Path], recursive: bool) -> list[Path]:
@@ -135,6 +136,7 @@ class MainWindow(QMainWindow):
         self._portable_sync_timer.setSingleShot(True)
         self._portable_sync_timer.setInterval(1500)
         self._portable_sync_timer.timeout.connect(self._flush_portable_sync)
+        self._dark_title_bar_applied: bool = False
 
         self.setWindowTitle("PhotoRecycle — 海量垃圾照片智能挑选与安全清理")
         self.resize(1420, 880)
@@ -1083,6 +1085,12 @@ class MainWindow(QMainWindow):
         dlg = QuarantineManagerDialog(self.db, root_id=rid, parent=self)
         dlg.quarantine_changed.connect(self.refresh_grid)
         dlg.exec()
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if not self._dark_title_bar_applied:
+            self._dark_title_bar_applied = True
+            apply_dark_title_bar(self)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self._pending_scan = None

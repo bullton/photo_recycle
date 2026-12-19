@@ -7,7 +7,7 @@ from collections import OrderedDict
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, Signal
-from PySide6.QtGui import QCloseEvent, QColor, QIcon, QImage, QKeySequence, QPainter, QPixmap, QShortcut
+from PySide6.QtGui import QCloseEvent, QColor, QIcon, QImage, QKeySequence, QPainter, QPixmap, QShortcut, QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -30,6 +30,7 @@ from photo_recycle.core.decoder import decode_full_resolution
 from photo_recycle.models.types import PhotoRecord, ReviewStatus
 from photo_recycle.storage.database import PhotoDatabase
 from photo_recycle.storage.thumb_cache import ThumbCache
+from photo_recycle.ui.win_native import apply_dark_title_bar
 
 _PHOTO_ID_ROLE = Qt.ItemDataRole.UserRole + 1
 _MAX_FULL_RES_CACHE = 8
@@ -248,6 +249,7 @@ class PhotoCompareDialog(QDialog):
         self._pool.setMaxThreadCount(2)
         self._signals = _CompareDecodeSignals(self)
         self._signals.loaded.connect(self._on_full_res_loaded)
+        self._dark_title_bar_applied: bool = False
 
         self.setWindowTitle(f"照片 PK 对比（共 {len(self.photos)} 张，支持固定基线对比）")
         self.resize(1280, 820)
@@ -262,6 +264,12 @@ class PhotoCompareDialog(QDialog):
         self._signals.blockSignals(True)
         self._pool.clear()
         self._pool.waitForDone(1500)
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if not self._dark_title_bar_applied:
+            self._dark_title_bar_applied = True
+            apply_dark_title_bar(self)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self.shutdown()

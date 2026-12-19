@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPixmap
+from PySide6.QtGui import QColor, QPainter, QPixmap, QShowEvent
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
@@ -24,6 +24,7 @@ from photo_recycle.core.decoder import decode_full_resolution
 from photo_recycle.models.types import PhotoRecord, ReviewStatus
 from photo_recycle.storage.database import PhotoDatabase
 from photo_recycle.storage.thumb_cache import ThumbCache
+from photo_recycle.ui.win_native import apply_dark_title_bar
 
 
 class _SyncView(QGraphicsView):
@@ -107,10 +108,17 @@ class BurstCompareDialog(QDialog):
         self.photos = db.get_burst_group_photos(burst_group_id)
         self._views: list[_SyncView] = []
         self._status_labels: dict[int, QLabel] = {}
+        self._dark_title_bar_applied: bool = False
 
         self.setWindowTitle(f"连拍组 #{burst_group_id} 并排对比（共 {len(self.photos)} 张）")
         self.resize(1160, 740)
         self._build_ui()
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if not self._dark_title_bar_applied:
+            self._dark_title_bar_applied = True
+            apply_dark_title_bar(self)
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)

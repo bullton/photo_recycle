@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import sys
 
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
+from photo_recycle.config import get_app_dir
 from photo_recycle.ui.main_window import MainWindow
-from photo_recycle.ui.theme import DARK_STYLESHEET
+from photo_recycle.ui.theme import DARK_STYLESHEET, build_dark_palette
 
 
 def main() -> int:
@@ -18,9 +21,22 @@ def main() -> int:
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("PhotoRecycle.App")
         except Exception:
             pass
+        QApplication.setHighDpiScaleFactorRoundingPolicy(
+            Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
+        )
     app = QApplication(sys.argv)
     app.setApplicationName("PhotoRecycle")
+    if sys.platform != "darwin":
+        app.setStyle("Fusion")
+        app.setPalette(build_dark_palette())
     app.setStyleSheet(DARK_STYLESHEET)
+
+    assets_dir = get_app_dir() / "assets"
+    for icon_name in ("icon.ico", "icon.png"):
+        icon_path = assets_dir / icon_name
+        if icon_path.is_file():
+            app.setWindowIcon(QIcon(str(icon_path)))
+            break
 
     window = MainWindow()
     window.show()

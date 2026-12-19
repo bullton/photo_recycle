@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QThread, Signal
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtGui import QCloseEvent, QShowEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -35,6 +35,7 @@ from photo_recycle.core.deleter import (
 from photo_recycle.models.types import DeleteMode, DeletePlan, DeleteResult
 from photo_recycle.storage.database import PhotoDatabase
 from photo_recycle.ui.theme import format_bytes
+from photo_recycle.ui.win_native import apply_dark_title_bar
 
 
 class _PlanWorker(QObject):
@@ -208,6 +209,7 @@ class DeleteConfirmDialog(QDialog):
         self._exec_cancel: threading.Event | None = None
         self._exec_start_ts = 0.0
         self._base_title = title
+        self._dark_title_bar_applied: bool = False
 
         self.setWindowTitle(title)
         self.resize(860, 670)
@@ -584,6 +586,12 @@ class DeleteConfirmDialog(QDialog):
         self._cleanup_threads()
         super().reject()
 
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if not self._dark_title_bar_applied:
+            self._dark_title_bar_applied = True
+            apply_dark_title_bar(self)
+
     def closeEvent(self, event: QCloseEvent) -> None:
         self._cleanup_threads()
         super().closeEvent(event)
@@ -610,6 +618,7 @@ class QuarantineManagerDialog(QDialog):
         self._worker: _QuarantineWorker | None = None
         self._cancel_event: threading.Event | None = None
         self._start_ts = 0.0
+        self._dark_title_bar_applied: bool = False
         self._build_ui()
         self._reload()
 
@@ -823,6 +832,12 @@ class QuarantineManagerDialog(QDialog):
     def reject(self) -> None:
         _stop_thread(self._worker_thread, self._cancel_event)
         super().reject()
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if not self._dark_title_bar_applied:
+            self._dark_title_bar_applied = True
+            apply_dark_title_bar(self)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         _stop_thread(self._worker_thread, self._cancel_event)
