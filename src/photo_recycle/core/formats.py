@@ -211,7 +211,7 @@ def detect_volume_info(
 ) -> VolumeInfo:
     """Detect whether path resides on a local disk or network share (SMB/AFP/NFS)."""
     platform_name = platform_override or sys.platform
-    raw_str = str(path) if platform_override == "win32" else str(path.expanduser().resolve())
+    raw_str = str(path) if platform_override is not None else str(path.expanduser().resolve())
     cpu_workers = min(8, max(2, os.cpu_count() or 4))
 
     if platform_name == "win32":
@@ -234,7 +234,7 @@ def detect_volume_info(
             recommended_workers=3 if is_net else cpu_workers,
         )
 
-    resolved = raw_str
+    resolved = raw_str.replace("\\", "/") if platform_override is not None else raw_str
 
     mount_out = mount_output_override
     if mount_out is None:
@@ -252,7 +252,7 @@ def detect_volume_info(
             mount_out = ""
 
     best_mount = "/"
-    best_fs = "apfs" if sys.platform == "darwin" else "ext4"
+    best_fs = "apfs" if platform_name == "darwin" else "ext4"
     best_len = -1
 
     for mp, fs_type in parse_mount_table(mount_out):

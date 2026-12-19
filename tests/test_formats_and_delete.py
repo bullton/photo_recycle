@@ -52,13 +52,21 @@ def test_smb_volume_detection() -> None:
         "/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)\n"
         "//user@nas.local/Photos on /Volumes/Photos (smbfs, nodev, nosuid, mounted by bullton)\n"
     )
-    smb_vol = detect_volume_info(Path("/Volumes/Photos/2025/Japan"), mount_output_override=mock_mount)
+    smb_vol = detect_volume_info(
+        Path("/Volumes/Photos/2025/Japan"),
+        mount_output_override=mock_mount,
+        platform_override="darwin",
+    )
     assert smb_vol.is_network is True
     assert smb_vol.fs_type == "smbfs"
     assert smb_vol.supports_trash is False
     assert smb_vol.recommended_workers == 3
 
-    local_vol = detect_volume_info(Path("/Users/bullton/Pictures"), mount_output_override=mock_mount)
+    local_vol = detect_volume_info(
+        Path("/Users/bullton/Pictures"),
+        mount_output_override=mock_mount,
+        platform_override="darwin",
+    )
     assert local_vol.is_network is False
     assert local_vol.supports_trash is True
     assert local_vol.recommended_workers >= 2
