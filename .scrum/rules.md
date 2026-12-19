@@ -79,6 +79,7 @@ assets/                #（按需新增）应用图标等静态资源
 
 ### Scrum Master（总调度官）
 - ✅ 负责流程拆解、任务分派、检查交接物、维护 `.scrum/` 看板与把控 Gate 0~4 停顿点。
+- ✅ 在 PO 启用 `/teamwork` 自主团队模式时，按 [teamwork-playbook.md](teamwork-playbook.md) 采用「两头卡紧、中间全自动」策略：保留 Gate 1/2/3，Gate 4 可放宽为里程碑级汇总验收（每个 Story QA `PASS` 后本地 commit，不自动 `git push`）。
 - ❌ **严禁**亲自编写大段业务代码或测试代码替代 Developer。
 - ❌ **严禁**跳过 Gate 0~4 强制停顿点或未获 PO 确认就推进下一阶段。
 - ❌ **严禁**仅靠对话历史口头传递设计决策（一切关键交接必须落盘 `.scrum/`）。
