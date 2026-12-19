@@ -51,7 +51,7 @@ US-01 (W0-1) ──┬──▶ US-02 (W0-2)
 
 | Story ID | 标题 | 优先级 | 负责角色 | 状态 | 返工次数 | Spec | Review | 备注 |
 | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| `US-07` | 新增 Windows 原生适配层 `ui/win_native.py`（暗色标题栏/资源管理器定位/平台文案） | P0 | Tech Lead → PO | `Spec Ready` | 0 | [US-07.md](specs/US-07.md) | - | 对应 `W2-1`；依赖：`US-01`, `US-03`；2 文件 |
+| `US-07` | 新增 Windows 原生适配层 `ui/win_native.py`（暗色标题栏/资源管理器定位/平台文案） | P0 | PO (auto-committed) | `PO Acceptance` | 0 | [US-07.md](specs/US-07.md) | [REV-07.md](reviews/REV-07.md) | 对应 `W2-1`；QA `PASS`（`3 passed`），已本地 `auto-committed` 待 Gate 4 |
 | `US-08` | 切换 Windows `Fusion` 深色风格、补全 QSS/字体栈并挂接暗色标题栏 | P0 | Tech Lead → PO | `Spec Ready` | 0 | [US-08.md](specs/US-08.md) | - | 对应 `W2-2`；依赖：`US-07`；7 文件（含 4 处 ~6 行标题栏 hook） |
 | `US-09` | 修复 Windows 96 DPI 卡片字体溢出、Emoji 兼容与平台快捷键/术语统一 | P0 | Tech Lead → PO | `Spec Ready` | 0 | [US-09.md](specs/US-09.md) | - | 对应 `W2-3`；依赖：`US-07`, `US-08`（串行）；7 文件 |
 | `US-10` | Windows 桌面原生集成（右键资源管理器定位/复制路径/拖放打开/清理前释放句柄） | P1 | Tech Lead → PO | `Spec Ready` | 0 | [US-10.md](specs/US-10.md) | - | 对应 `W2-4`；依赖：`US-05`, `US-07`, `US-09`（串行）；4 文件 |
