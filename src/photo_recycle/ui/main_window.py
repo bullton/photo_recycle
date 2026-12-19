@@ -23,10 +23,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from photo_recycle.config import YOLO_MODEL_FILENAME, QualityThresholds, get_models_dir
+from photo_recycle.config import (
+    YOLO_MODEL_FILENAME,
+    YUNET_MODEL_FILENAME,
+    QualityThresholds,
+    get_models_dir,
+)
+from photo_recycle.core.ai.onnx_face import download_yunet_model
 from photo_recycle.core.formats import detect_volume_info
 from photo_recycle.core.quality import evaluate_defects
 from photo_recycle.core.scanner import PhotoScanner, ScanProgress
+from photo_recycle.core.vision_ai import is_vision_available
 from photo_recycle.core.yolo_detector import download_yolo_model
 from photo_recycle.models.types import FilterCriteria, PhotoRecord, ReviewStatus
 from photo_recycle.storage.database import PhotoDatabase
@@ -122,19 +129,43 @@ class _ModelDownloadWorker(QObject):
     finished = Signal(object)  # Path
     failed = Signal(str)
 
-    def __init__(self, dest_path: Path | None, cancel_event: threading.Event) -> None:
+    def __init__(
+        self,
+        dest_path: Path | None,
+        cancel_event: threading.Event,
+        *,
+        mode: str = "yolo",
+    ) -> None:
         super().__init__()
         self.dest_path = dest_path
         self.cancel_event = cancel_event
+        self.mode = mode
 
     def run(self) -> None:
         try:
-            path = download_yolo_model(
-                self.dest_path,
-                timeout=10.0,
-                cancel_event=self.cancel_event,
-                progress_cb=lambda downloaded, total: self.progress.emit(downloaded, total),
-            )
+            if self.mode == "face":
+                path = download_yunet_model(
+                    self.dest_path,
+                    timeout=10.0,
+                    cancel_event=self.cancel_event,
+                )
+            else:
+                path = download_yolo_model(
+                    self.dest_path,
+                    timeout=10.0,
+                    cancel_event=self.cancel_event,
+                    progress_cb=lambda downloaded, total: self.progress.emit(downloaded, total),
+                )
+                yunet_path = get_models_dir() / YUNET_MODEL_FILENAME
+                if not is_vision_available() and not yunet_path.is_file():
+                    try:
+                        download_yunet_model(
+                            yunet_path,
+                            timeout=10.0,
+                            cancel_event=self.cancel_event,
+                        )
+                    except Exception:  # noqa: BLE001 - YuNet is a best-effort companion download
+                        pass
         except Exception as exc:  # noqa: BLE001 - report any download failure to the UI
             self.failed.emit(str(exc))
             return
@@ -169,6 +200,7 @@ class MainWindow(QMainWindow):
         self._model_thread: QThread | None = None
         self._model_worker: _ModelDownloadWorker | None = None
         self._model_cancel_event: threading.Event | None = None
+        self._model_mode: str = "yolo"
         self._compare_dialog: PhotoCompareDialog | None = None
         self._last_counts: dict[str, int] = {}
         self._portable_dirty_roots: dict[int, Path] = {}
@@ -215,6 +247,9 @@ class MainWindow(QMainWindow):
         self.filter_bar.cleanup_requested.connect(self._on_open_cleanup_dialog)
         self.filter_bar.cleanup_non_kept_requested.connect(self._on_open_cleanup_non_kept_dialog)
         self.filter_bar.download_model_requested.connect(self._on_download_model_requested)
+        self.filter_bar.download_face_model_requested.connect(
+            self._on_download_face_model_requested
+        )
         root_layout.addWidget(self.filter_bar)
 
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -763,10 +798,27 @@ class MainWindow(QMainWindow):
         if dest.is_file():
             self.filter_bar.refresh_model_status(True)
             return
+        self._start_model_download("yolo", dest, "正在下载物体识别模型…")
 
+    def _on_download_face_model_requested(self) -> None:
+        if self._model_thread is not None and self._model_thread.isRunning():
+            return
+        dest = get_models_dir() / YUNET_MODEL_FILENAME
+        if dest.is_file():
+            self.filter_bar.refresh_face_model_status(True)
+            self.filter_bar.refresh_ai_backend_status()
+            return
+        self._start_model_download("face", dest, "正在下载人像眼部模型…")
+
+    def _start_model_download(self, mode: str, dest: Path, status_text: str) -> None:
+        self._model_mode = mode
         self._model_cancel_event = threading.Event()
         self._model_thread = QThread(self)
-        self._model_worker = _ModelDownloadWorker(dest, self._model_cancel_event)
+        self._model_worker = _ModelDownloadWorker(
+            dest,
+            self._model_cancel_event,
+            mode=mode,
+        )
         self._model_worker.moveToThread(self._model_thread)
 
         self._model_thread.started.connect(self._model_worker.run)
@@ -776,30 +828,49 @@ class MainWindow(QMainWindow):
         self._model_worker.finished.connect(self._model_thread.quit)
         self._model_worker.failed.connect(self._model_thread.quit)
 
-        self.filter_bar.refresh_model_status(False, downloading=True)
-        self.statusBar().showMessage("正在下载物体识别模型…")
+        if mode == "face":
+            self.filter_bar.refresh_face_model_status(False, downloading=True)
+        else:
+            self.filter_bar.refresh_model_status(False, downloading=True)
+        self.statusBar().showMessage(status_text)
         self._model_thread.start()
 
     def _on_model_download_progress(self, downloaded: int, total: int) -> None:
         if self._closing:
             return
         pct = int(downloaded * 100 / total) if total > 0 else None
-        self.filter_bar.refresh_model_status(False, downloading=True, progress_pct=pct)
+        if self._model_mode == "face":
+            self.filter_bar.refresh_face_model_status(False, downloading=True)
+        else:
+            self.filter_bar.refresh_model_status(False, downloading=True, progress_pct=pct)
 
     def _on_model_download_finished(self, _path: object) -> None:
         self._model_cancel_event = None
         if self._closing:
             return
+        if self._model_mode == "face":
+            self.filter_bar.refresh_face_model_status(True)
+            self.filter_bar.refresh_ai_backend_status()
+            self.statusBar().showMessage("人像眼部模型下载完成，已可立即使用", 5000)
+            return
         self.filter_bar.refresh_model_status(True)
+        self.filter_bar.refresh_face_model_status(
+            (get_models_dir() / YUNET_MODEL_FILENAME).is_file()
+        )
+        self.filter_bar.refresh_ai_backend_status()
         self.statusBar().showMessage("物体识别模型下载完成，已可立即使用", 5000)
 
     def _on_model_download_failed(self, message: str) -> None:
         self._model_cancel_event = None
         if self._closing:
             return
-        self.filter_bar.refresh_model_status(False)
-        self.statusBar().showMessage("物体识别模型下载失败", 5000)
-        if message and message != "YOLO model download cancelled":
+        if self._model_mode == "face":
+            self.filter_bar.refresh_face_model_status(False)
+            self.statusBar().showMessage("人像眼部模型下载失败", 5000)
+        else:
+            self.filter_bar.refresh_model_status(False)
+            self.statusBar().showMessage("物体识别模型下载失败", 5000)
+        if message and not message.endswith("download cancelled"):
             QMessageBox.warning(self, "模型下载失败", message)
 
     def _stop_model_download(self) -> None:

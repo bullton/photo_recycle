@@ -163,3 +163,169 @@ def test_scanner_persists_focus_label_and_inspector_displays_it(
     assert abs(win.inspector.loupe_100.focus_norm[0] - 0.38) < 0.08
     assert abs(win.inspector.loupe_100.focus_norm[1] - 0.29) < 0.08
     win.close()
+
+
+def test_yolo_person_crop_refines_to_human_eye_focus(monkeypatch) -> None:
+    rgb = make_sharp_rgb(w=800, h=600, seed=31)
+    captured_crops: list[tuple[int, ...]] = []
+
+    class _DummyPersonDetector:
+        def detect(self, _rgb):
+            return [
+                YoloDetection(
+                    class_id=0,
+                    label="人物",
+                    confidence=0.93,
+                    box=(0.20, 0.10, 0.60, 0.90),
+                    priority_weight=1.10,
+                )
+            ]
+
+    def fake_ai_focus(crop: np.ndarray):
+        captured_crops.append(crop.shape)
+        return VisionMetrics(
+            eye_focus=FocusResult(
+                x=0.40,
+                y=0.30,
+                label="人眼",
+                source="vision_eye",
+                confidence=0.88,
+            )
+        )
+
+    monkeypatch.setattr(focus_detector, "get_yolo_detector", lambda: _DummyPersonDetector())
+    monkeypatch.setattr(focus_detector, "is_vision_available", lambda: False)
+    monkeypatch.setattr(focus_detector, "is_ai_backend_available", lambda: True)
+    monkeypatch.setattr(focus_detector, "detect_ai_focus_candidates", fake_ai_focus)
+
+    result = focus_detector.detect_smart_focus(
+        rgb,
+        vision_metrics=VisionMetrics(),
+        enable_vision=False,
+        enable_yolo=True,
+    )
+
+    assert result.source == "roi_eye"
+    assert result.label == "人眼"
+    assert captured_crops and captured_crops[0][0] < 600 and captured_crops[0][1] < 800
+    assert abs(result.x - 0.352) < 0.02
+    assert abs(result.y - 0.256) < 0.02
+
+
+def test_salient_subject_and_in_focus_plane_refinement() -> None:
+    width, height = 800, 600
+    image = make_blurred_rgb(w=width, h=height, seed=5)
+    sharp = make_sharp_rgb(w=width, h=height, seed=6)
+    top, bottom, left, right = 150, 450, 200, 600
+    image[top:bottom, left:right] = sharp[top:bottom, left:right]
+
+    box = focus_detector.detect_salient_subject_box(image)
+    assert box is not None
+    assert box[0] <= left / width + 0.05
+    assert box[2] >= right / width - 0.05
+    assert box[1] <= top / height + 0.05
+    assert box[3] >= bottom / height - 0.05
+
+    result = focus_detector.detect_smart_focus(
+        image,
+        vision_metrics=None,
+        enable_vision=False,
+        enable_yolo=False,
+    )
+    assert result.source == "cv_saliency"
+    assert result.label == "主体"
+    assert left / width <= result.x <= right / width
+    assert top / height <= result.y <= bottom / height
+    assert focus_detector.detect_salient_subject_box(make_solid_rgb()) is None
+
+    center = focus_detector.detect_smart_focus(
+        make_solid_rgb(),
+        vision_metrics=None,
+        enable_vision=False,
+        enable_yolo=False,
+    )
+    assert center.source == "center" and (center.x, center.y) == (0.5, 0.5)
+
+
+def test_refine_focus_in_box_ignores_sharp_background_corners() -> None:
+    image = make_blurred_rgb(w=600, h=600, seed=7)
+    sharp = make_sharp_rgb(w=600, h=600, seed=8)
+    for y0 in (0, 480):
+        for x0 in (0, 480):
+            image[y0 : y0 + 120, x0 : x0 + 120] = sharp[y0 : y0 + 120, x0 : x0 + 120]
+    image[255:345, 255:345] = sharp[255:345, 255:345]
+
+    fx, fy = focus_detector.refine_focus_in_box(image, (0.0, 0.0, 1.0, 1.0))
+    assert abs(fx - 0.5) <= 0.16
+    assert abs(fy - 0.5) <= 0.16
+
+    solid_x, solid_y = focus_detector.refine_focus_in_box(
+        make_solid_rgb(), (0.0, 0.0, 1.0, 1.0)
+    )
+    assert (solid_x, solid_y) == (0.5, 0.5)
+
+
+def test_face_model_button_and_inspector_100_percent_focus_centering(
+    qtbot,
+    db_and_cache: tuple[PhotoDatabase, ThumbCache],
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import photo_recycle.core.scanner as scanner_mod
+    import photo_recycle.ui.filter_bar as filter_bar_mod
+    import photo_recycle.ui.main_window as main_window_mod
+    from photo_recycle.ui.main_window import MainWindow
+
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+
+    monkeypatch.setattr(main_window_mod, "get_models_dir", lambda: models_dir)
+    monkeypatch.setattr(filter_bar_mod, "get_models_dir", lambda: models_dir)
+    monkeypatch.setattr(main_window_mod, "is_vision_available", lambda: False)
+    monkeypatch.setattr(filter_bar_mod, "is_vision_available", lambda: False)
+    monkeypatch.setattr(filter_bar_mod, "is_ai_backend_available", lambda: True)
+    monkeypatch.setattr(filter_bar_mod, "get_ai_backend_label", lambda: "ONNX 人像")
+
+    db, cache = db_and_cache
+    lib = tmp_path / "face_focus_lib"
+    lib.mkdir()
+    save_rgb_as_jpg(make_sharp_rgb(seed=41), lib / "FACE.jpg")
+    monkeypatch.setattr(
+        scanner_mod,
+        "detect_smart_focus",
+        lambda *_args, **_kwargs: FocusResult(
+            x=0.33,
+            y=0.27,
+            label="人眼",
+            source="roi_eye",
+            confidence=0.9,
+        ),
+    )
+    PhotoScanner(db, cache, QualityThresholds()).scan_directory(lib, workers_override=2)
+
+    win = MainWindow(db=db, thumb_cache=cache)
+    win.show()
+    qtbot.addWidget(win)
+
+    btn = win.filter_bar.btn_face_model
+    assert not btn.isHidden()
+    assert btn.isEnabled()
+    assert "下载人像眼部模型" in btn.text()
+    emitted: list[bool] = []
+    win.filter_bar.download_face_model_requested.connect(lambda: emitted.append(True))
+    win.filter_bar.download_face_model_requested.disconnect(
+        win._on_download_face_model_requested
+    )
+    btn.click()
+    assert emitted == [True]
+
+    (models_dir / main_window_mod.YUNET_MODEL_FILENAME).write_bytes(b"placeholder")
+    win._on_download_face_model_requested()
+    assert btn.isHidden()
+    assert win.filter_bar.chk_apple_vision.isEnabled()
+    assert "ONNX 人像" in win.filter_bar.chk_apple_vision.text()
+
+    qtbot.waitUntil(lambda: win.inspector._full_res_loaded_for_id is not None, timeout=5000)
+    assert abs(win.inspector.loupe_100.focus_norm[0] - 0.33) < 0.08
+    assert abs(win.inspector.loupe_100.focus_norm[1] - 0.27) < 0.08
+    win.close()

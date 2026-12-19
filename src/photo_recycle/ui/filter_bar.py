@@ -20,7 +20,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from photo_recycle.config import YOLO_MODEL_FILENAME, QualityThresholds, get_models_dir
+from photo_recycle.config import (
+    YOLO_MODEL_FILENAME,
+    YUNET_MODEL_FILENAME,
+    QualityThresholds,
+    get_models_dir,
+)
 from photo_recycle.core.ai import get_ai_backend_label, is_ai_backend_available
 from photo_recycle.core.vision_ai import is_vision_available
 from photo_recycle.models.types import FilterCriteria, ScanRoot
@@ -47,6 +52,7 @@ class FilterBar(QWidget):
     cleanup_requested = Signal()
     cleanup_non_kept_requested = Signal()
     download_model_requested = Signal()
+    download_face_model_requested = Signal()
     force_reanalyze_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -84,6 +90,7 @@ class FilterBar(QWidget):
 
         self._build_ui()
         self.refresh_model_status((get_models_dir() / YOLO_MODEL_FILENAME).is_file())
+        self.refresh_face_model_status((get_models_dir() / YUNET_MODEL_FILENAME).is_file())
 
     def _build_ui(self) -> None:
         root_layout = QVBoxLayout(self)
@@ -315,6 +322,11 @@ class FilterBar(QWidget):
         self.btn_yolo_model.clicked.connect(self.download_model_requested)
         cfg_row.addWidget(self.btn_yolo_model)
 
+        self.btn_face_model = QPushButton()
+        self.btn_face_model.setToolTip("下载 YuNet 人像眼部模型（约 0.2MB），用于人眼 100% 合焦")
+        self.btn_face_model.clicked.connect(self.download_face_model_requested)
+        cfg_row.addWidget(self.btn_face_model)
+
         cfg_row.addStretch(1)
 
         btn_reset_th = QPushButton("重置默认阈值")
@@ -400,6 +412,30 @@ class FilterBar(QWidget):
             return
         self.btn_yolo_model.setText("下载物体识别模型 (~12MB)")
         self.btn_yolo_model.setEnabled(True)
+
+    def refresh_face_model_status(
+        self,
+        available: bool,
+        *,
+        downloading: bool = False,
+    ) -> None:
+        """Update the YuNet face model entry; hide it when Apple Vision or the model is ready."""
+        if is_vision_available():
+            self.btn_face_model.setVisible(False)
+            return
+        if downloading:
+            self.btn_face_model.setText("下载人像眼部模型…")
+            self.btn_face_model.setVisible(True)
+            self.btn_face_model.setEnabled(False)
+            return
+        if available:
+            self.btn_face_model.setText("人像眼部模型: 已就绪")
+            self.btn_face_model.setVisible(False)
+            self.btn_face_model.setEnabled(False)
+            return
+        self.btn_face_model.setText("下载人像眼部模型 (~0.2MB)")
+        self.btn_face_model.setVisible(True)
+        self.btn_face_model.setEnabled(True)
 
     def refresh_ai_backend_status(self) -> None:
         """Update the shared AI checkbox from the active cross-platform backend."""

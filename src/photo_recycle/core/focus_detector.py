@@ -17,6 +17,159 @@ from photo_recycle.core.yolo_detector import (
 )
 from photo_recycle.models.types import FocusResult, VisionMetrics
 
+_PERSON_CLASS_ID = 0
+
+
+def _clamp_norm(value: float) -> float:
+    return max(0.05, min(0.95, float(value)))
+
+
+def _detect_eye_in_person_box(
+    rgb: np.ndarray,
+    box: tuple[float, float, float, float],
+) -> FocusResult | None:
+    """Crop the upper 65% of a YOLO person box and refine to the sharpest eye."""
+    h, w = rgb.shape[:2]
+    if h <= 0 or w <= 0:
+        return None
+    x0_n, y0_n, x1_n, y1_n = box
+    x0 = max(0, min(w - 1, int(round(x0_n * w))))
+    x1 = max(x0 + 1, min(w, int(round(x1_n * w))))
+    y0 = max(0, min(h - 1, int(round(y0_n * h))))
+    y1 = max(y0 + 1, min(h, int(round(y1_n * h))))
+    bw = x1 - x0
+    bh = y1 - y0
+    if bw < 32 or bh < 32:
+        return None
+
+    ex0 = max(0, int(round(x0 - 0.10 * bw)))
+    ex1 = min(w, int(round(x1 + 0.10 * bw)))
+    ey0 = y0
+    ey1 = min(h, int(round(y0 + 0.65 * bh)))
+    if ex1 - ex0 < 32 or ey1 - ey0 < 32:
+        return None
+
+    crop = rgb[ey0:ey1, ex0:ex1]
+    vm: VisionMetrics | None = None
+    if is_vision_available():
+        vm = detect_vision_focus_candidates(crop)
+    elif is_ai_backend_available():
+        vm = detect_ai_focus_candidates(crop)
+    if vm is None or vm.eye_focus is None:
+        return None
+
+    eye = vm.eye_focus
+    cw = float(ex1 - ex0)
+    ch = float(ey1 - ey0)
+    fx = _clamp_norm((ex0 + eye.x * cw) / float(w))
+    fy = _clamp_norm((ey0 + eye.y * ch) / float(h))
+    return FocusResult(
+        x=round(fx, 4),
+        y=round(fy, 4),
+        label="人眼",
+        source="roi_eye",
+        confidence=eye.confidence,
+        box=box,
+    )
+
+
+def detect_salient_subject_box(
+    rgb: np.ndarray,
+) -> tuple[float, float, float, float] | None:
+    """Detect a generic foreground subject using Lab color contrast + gradient density."""
+    if rgb is None or rgb.size == 0:
+        return None
+    h, w = rgb.shape[:2]
+    if h < 32 or w < 32:
+        return None
+
+    scale = min(1.0, 320.0 / float(max(h, w)))
+    if scale < 1.0:
+        work = cv2.resize(
+            rgb,
+            (max(32, int(round(w * scale))), max(32, int(round(h * scale)))),
+            interpolation=cv2.INTER_AREA,
+        )
+    else:
+        work = rgb
+    if work.ndim == 2:
+        work_rgb = cv2.cvtColor(work, cv2.COLOR_GRAY2RGB)
+    else:
+        work_rgb = work
+
+    gray = cv2.cvtColor(work_rgb, cv2.COLOR_RGB2GRAY)
+    if float(gray.std()) < 2.0:
+        return None
+
+    lab = cv2.cvtColor(work_rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
+    lab_blur = cv2.GaussianBlur(lab, (0, 0), 3.0)
+    color_diff = np.linalg.norm(lab - lab_blur, axis=2)
+    color_diff = cv2.GaussianBlur(color_diff, (0, 0), 2.0)
+
+    gray_f = gray.astype(np.float32)
+    gx = cv2.Sobel(gray_f, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(gray_f, cv2.CV_32F, 0, 1, ksize=3)
+    grad = cv2.magnitude(gx, gy)
+    grad = cv2.GaussianBlur(grad, (0, 0), 2.0)
+
+    def _normalize(values: np.ndarray) -> np.ndarray:
+        peak = float(np.percentile(values, 99))
+        if peak <= 1e-6:
+            return np.zeros_like(values)
+        return np.clip(values / peak, 0.0, 1.0)
+
+    saliency = 0.55 * _normalize(color_diff) + 0.45 * _normalize(grad)
+    rh, rw = saliency.shape[:2]
+    yy, xx = np.mgrid[0:rh, 0:rw]
+    cx = (xx + 0.5) / float(rw)
+    cy = (yy + 0.5) / float(rh)
+    d2 = (cx - 0.5) ** 2 + (cy - 0.5) ** 2
+    saliency *= 0.78 + 0.22 * np.exp(-d2 / 0.35)
+
+    max_val = float(saliency.max())
+    if max_val < 0.18 or float(saliency.std()) < 0.02:
+        return None
+
+    threshold = max(0.16, float(np.percentile(saliency, 88)))
+    mask = (saliency >= threshold).astype(np.uint8)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+
+    num, _labels, stats, _centroids = cv2.connectedComponentsWithStats(mask, 8)
+    total = float(rh * rw)
+    best_box: tuple[float, float, float, float] | None = None
+    best_score = 0.0
+    for idx in range(1, num):
+        bx, by, bw, bh, area = (int(v) for v in stats[idx][:5])
+        if area < total * 0.01:
+            continue
+        center_x = (bx + bw * 0.5) / float(rw)
+        center_y = (by + bh * 0.5) / float(rh)
+        center_bonus = 0.75 + 0.25 * math.exp(
+            -(((center_x - 0.5) ** 2 + (center_y - 0.5) ** 2) / 0.5)
+        )
+        score = float(area) * center_bonus
+        if score > best_score:
+            best_score = score
+            best_box = (
+                bx / float(rw),
+                by / float(rh),
+                (bx + bw) / float(rw),
+                (by + bh) / float(rh),
+            )
+
+    if best_box is None:
+        return None
+    x0, y0, x1, y1 = best_box
+    if (x1 - x0) * (y1 - y0) > 0.98:
+        return None
+    return (
+        max(0.0, min(1.0, x0)),
+        max(0.0, min(1.0, y0)),
+        max(0.0, min(1.0, x1)),
+        max(0.0, min(1.0, y1)),
+    )
+
 
 def refine_focus_in_box(
     rgb: np.ndarray,
@@ -26,7 +179,9 @@ def refine_focus_in_box(
 ) -> tuple[float, float]:
     """
     Find the sharpest focal point inside a normalized bounding box (x0, y0, x1, y1).
-    Uses a gentle upper-center bias for living subjects (birds, animals, people) so focus locks near eyes/heads.
+    Fuses Tenengrad and Laplacian energy on a 10x10/12x12 grid, attenuates rectangle
+    corners with an elliptical mask, and applies a gentle upper-center prior for
+    living subjects so focus locks near eyes/heads.
     """
     h, w = rgb.shape[:2]
     if h == 0 or w == 0:
@@ -43,14 +198,14 @@ def refine_focus_in_box(
     default_y = y0_n + (y1_n - y0_n) * (0.35 if upper_bias else 0.50)
     default_x = (x0_n + x1_n) * 0.50
     if bw < 48 or bh < 48:
-        return round(max(0.05, min(0.95, default_x)), 4), round(max(0.05, min(0.95, default_y)), 4)
+        return round(_clamp_norm(default_x), 4), round(_clamp_norm(default_y), 4)
 
     roi = rgb[y0:y1, x0:x1]
     gray = cv2.cvtColor(roi, cv2.COLOR_RGB2GRAY) if roi.ndim == 3 else roi
     rh, rw = gray.shape[:2]
     max_dim = max(rh, rw)
-    if max_dim > 360:
-        scale = 360.0 / float(max_dim)
+    if max_dim > 480:
+        scale = 480.0 / float(max_dim)
         work = cv2.resize(
             gray,
             (max(12, int(round(rw * scale))), max(12, int(round(rh * scale)))),
@@ -58,11 +213,23 @@ def refine_focus_in_box(
         )
     else:
         work = gray
+    work = cv2.GaussianBlur(work, (3, 3), 0)
 
     wh, ww = work.shape[:2]
-    grid = 6
-    lap = cv2.Laplacian(work, cv2.CV_32F)
-    energy = lap * lap
+    grid = 12 if max(wh, ww) >= 160 else 10
+    work_f = work.astype(np.float32)
+    gx = cv2.Sobel(work_f, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(work_f, cv2.CV_32F, 0, 1, ksize=3)
+    tenengrad = gx * gx + gy * gy
+    lap = cv2.Laplacian(work_f, cv2.CV_32F)
+    laplacian = lap * lap
+
+    ten_peak = float(np.percentile(tenengrad, 99))
+    lap_peak = float(np.percentile(laplacian, 99))
+    ten_norm = tenengrad / ten_peak if ten_peak > 1e-6 else np.zeros_like(tenengrad)
+    lap_norm = laplacian / lap_peak if lap_peak > 1e-6 else np.zeros_like(laplacian)
+    energy = 0.6 * ten_norm + 0.4 * lap_norm
+
     ys = np.linspace(0, wh, grid + 1, dtype=int)
     xs = np.linspace(0, ww, grid + 1, dtype=int)
 
@@ -84,13 +251,15 @@ def refine_focus_in_box(
             tile_e = float(energy[ry0:ry1, rx0:rx1].mean())
             d2 = (cx - 0.5) ** 2 + (cy - target_ry) ** 2
             prior = 0.72 + 0.28 * math.exp(-d2 / 0.22)
-            scores[r, c] = tile_e * prior
+            ellipse = ((cx - 0.5) / 0.5) ** 2 + ((cy - 0.5) / 0.5) ** 2
+            corner_weight = math.exp(-0.9 * max(0.0, ellipse - 0.35))
+            scores[r, c] = tile_e * prior * corner_weight
             centers_x[r, c] = cx
             centers_y[r, c] = cy
 
     max_val = float(scores.max())
-    if max_val < 10.0:
-        return round(max(0.05, min(0.95, default_x)), 4), round(max(0.05, min(0.95, default_y)), 4)
+    if max_val < 1e-4:
+        return round(_clamp_norm(default_x), 4), round(_clamp_norm(default_y), 4)
 
     pr, pc = np.unravel_index(int(np.argmax(scores)), scores.shape)
     total_w = 0.0
@@ -106,12 +275,12 @@ def refine_focus_in_box(
                 wy_sum += sc * float(centers_y[r, c])
 
     if total_w <= 0.0:
-        return round(max(0.05, min(0.95, default_x)), 4), round(max(0.05, min(0.95, default_y)), 4)
+        return round(_clamp_norm(default_x), 4), round(_clamp_norm(default_y), 4)
 
     local_x = wx_sum / total_w
     local_y = wy_sum / total_w
-    full_x = max(0.05, min(0.95, x0_n + local_x * (x1_n - x0_n)))
-    full_y = max(0.05, min(0.95, y0_n + local_y * (y1_n - y0_n)))
+    full_x = _clamp_norm(x0_n + local_x * (x1_n - x0_n))
+    full_y = _clamp_norm(y0_n + local_y * (y1_n - y0_n))
     return round(full_x, 4), round(full_y, 4)
 
 
@@ -162,6 +331,12 @@ def detect_smart_focus(
     if enable_yolo:
         det = select_primary_detection(get_yolo_detector().detect(rgb))
         if det is not None:
+            if det.class_id == _PERSON_CLASS_ID and (
+                is_vision_available() or is_ai_backend_available()
+            ):
+                roi_eye = _detect_eye_in_person_box(rgb, det.box)
+                if roi_eye is not None:
+                    return roi_eye
             upper = det.class_id in UPPER_FOCUS_CLASS_IDS
             fx, fy = refine_focus_in_box(rgb, det.box, upper_bias=upper)
             return FocusResult(
@@ -202,6 +377,19 @@ def detect_smart_focus(
                 confidence=0.70,
                 box=sal_box,
             )
+
+    # Tier 3c: cross-platform generic salient-subject fallback
+    cv_box = detect_salient_subject_box(rgb)
+    if cv_box is not None:
+        fx, fy = refine_focus_in_box(rgb, cv_box, upper_bias=False)
+        return FocusResult(
+            x=fx,
+            y=fy,
+            label="主体",
+            source="cv_saliency",
+            confidence=0.65,
+            box=cv_box,
+        )
 
     # Tier 4: OpenCV sharpness / center fallback
     fx, fy = find_focus_center(rgb)

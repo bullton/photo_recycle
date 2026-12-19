@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import threading
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 
 import cv2
@@ -118,14 +119,14 @@ def download_yunet_model(
     url: str | None = None,
     *,
     timeout: float = 20.0,
+    progress_cb: Callable[[int, int], None] | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> Path:
-    """Download the YuNet ONNX model atomically with mirror fallback."""
+    """Download the YuNet ONNX model atomically with mirror fallback, progress and cancellation."""
     if dest_path is None:
         target = get_models_dir() / YUNET_MODEL_FILENAME
-        default_target: Path | None = target
     else:
         target = dest_path
-        default_target = None
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_suffix(".onnx.tmp")
 
@@ -135,21 +136,45 @@ def download_yunet_model(
         _remove_tmp(tmp)
         try:
             with urllib.request.urlopen(candidate, timeout=timeout) as response:
+                raw_total = response.headers.get("Content-Length") if getattr(response, "headers", None) else None
+                try:
+                    total = int(raw_total) if raw_total is not None else 0
+                except (TypeError, ValueError):
+                    total = 0
+                downloaded = 0
                 with tmp.open("wb") as handle:
                     while True:
+                        if cancel_event is not None and cancel_event.is_set():
+                            raise RuntimeError("YuNet model download cancelled")
                         chunk = response.read(_DOWNLOAD_CHUNK_SIZE)
                         if not chunk:
                             break
                         handle.write(chunk)
+                        downloaded += len(chunk)
+                        if progress_cb is not None:
+                            progress_cb(downloaded, total)
+            if cancel_event is not None and cancel_event.is_set():
+                raise RuntimeError("YuNet model download cancelled")
             if not tmp.exists() or tmp.stat().st_size < _MIN_MODEL_BYTES:
                 raise RuntimeError(f"Downloaded YuNet model looks invalid: {tmp}")
+        except RuntimeError as exc:
+            _remove_tmp(tmp)
+            if str(exc) == "YuNet model download cancelled":
+                raise
+            last_error = exc
+            continue
         except Exception as exc:  # noqa: BLE001 - retry the next mirror URL
             _remove_tmp(tmp)
             last_error = exc
             continue
 
         atomic_replace_safe(tmp, target)
-        if default_target is not None and _DEFAULT_BACKEND is not None:
+        default_path = get_models_dir() / YUNET_MODEL_FILENAME
+        try:
+            is_default_target = target.resolve() == default_path.resolve()
+        except OSError:
+            is_default_target = False
+        if is_default_target and _DEFAULT_BACKEND is not None:
             _DEFAULT_BACKEND.reset_load_state()
         return target
 
