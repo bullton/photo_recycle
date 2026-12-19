@@ -213,3 +213,130 @@ def test_dark_palette_and_fusion_style_applied(qapp) -> None:
         and "build_dark_palette" in ast.unparse(node)
     ]
     assert non_darwin_if_blocks, "Fusion + build_dark_palette must be guarded by if sys.platform != 'darwin':"
+
+
+def test_photo_delegate_uses_pixel_size_fonts_and_paints_cleanly(qapp) -> None:
+    from PySide6.QtCore import QModelIndex, QRect, QSize
+    from PySide6.QtGui import QColor, QPainter, QPixmap
+    from PySide6.QtWidgets import QStyle, QStyleOptionViewItem
+
+    from photo_recycle.models.types import DefectFlag, PhotoRecord, ReviewStatus
+    from photo_recycle.ui import compare_dialog, main_window, photo_delegate
+    from photo_recycle.ui.photo_delegate import CARD_HEIGHT, CARD_WIDTH, PhotoCardDelegate
+    from photo_recycle.ui.photo_model import PhotoRecordRole, ThumbnailRole
+
+    delegate_src = Path(photo_delegate.__file__).read_text(encoding="utf-8")
+    assert "setPointSize(" not in delegate_src
+    assert "setPixelSize(11)" in delegate_src
+    assert "setPixelSize(10)" in delegate_src
+    assert "setPixelSize(12)" in delegate_src
+
+    for mod in (compare_dialog, main_window):
+        src = Path(mod.__file__).read_text(encoding="utf-8")
+        assert "📌" not in src
+        assert "⚔️" not in src
+
+    rec = PhotoRecord(
+        id=1,
+        root_id=1,
+        path="D:/photos/IMG_0001.CR3",
+        dir_path="D:/photos",
+        filename="IMG_0001_VERY_LONG_FILENAME.CR3",
+        stem="IMG_0001_VERY_LONG_FILENAME",
+        ext=".cr3",
+        is_raw=True,
+        file_size=24_000_000,
+        mtime_ns=0,
+        capture_ts=0.0,
+        width=6000,
+        height=4000,
+        quality_score=72.5,
+        defect_flags=int(DefectFlag.BLURRY | DefectFlag.OVEREXPOSED),
+        is_burst_best=True,
+        rating=4,
+        review_status=ReviewStatus.UNREVIEWED,
+        paired_path="D:/photos/IMG_0001.JPG",
+        sidecars=["D:/photos/IMG_0001.XMP"],
+    )
+
+    thumb = QPixmap(160, 120)
+    thumb.fill(QColor("#336699"))
+
+    class _FakeIndex:
+        def row(self) -> int:
+            return 0
+
+        def data(self, role: int):
+            if role == PhotoRecordRole:
+                return rec
+            if role == ThumbnailRole:
+                return self._thumb
+            return None
+
+        def __init__(self, pm: QPixmap | None) -> None:
+            self._thumb = pm
+
+    delegate = PhotoCardDelegate()
+    opt = QStyleOptionViewItem()
+    opt.rect = QRect(0, 0, CARD_WIDTH, CARD_HEIGHT)
+    opt.state = QStyle.StateFlag.State_Selected
+    assert delegate.sizeHint(opt, QModelIndex()) == QSize(CARD_WIDTH, CARD_HEIGHT)
+
+    # Paint with thumbnail + badges + stars + selected state
+    canvas = QPixmap(CARD_WIDTH, CARD_HEIGHT)
+    canvas.fill(QColor("#1E1E1E"))
+    painter = QPainter(canvas)
+    try:
+        delegate.paint(painter, opt, _FakeIndex(thumb))
+    finally:
+        painter.end()
+    assert not canvas.isNull()
+
+    # Paint placeholder ("加载中…") branch without thumbnail
+    canvas_loading = QPixmap(CARD_WIDTH, CARD_HEIGHT)
+    canvas_loading.fill(QColor("#1E1E1E"))
+    painter2 = QPainter(canvas_loading)
+    try:
+        delegate.paint(painter2, opt, _FakeIndex(None))
+    finally:
+        painter2.end()
+    assert not canvas_loading.isNull()
+
+
+def test_folder_tree_and_delete_dialog_use_windows_terminology(
+    qtbot,
+    db_and_cache,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from photo_recycle.ui.delete_dialog import DeleteConfirmDialog
+    from photo_recycle.ui.folder_tree import FolderTreePanel
+
+    db, _cache = db_and_cache
+
+    monkeypatch.setattr(win_native.sys, "platform", "win32")
+    folder_panel = FolderTreePanel()
+    qtbot.addWidget(folder_panel)
+    assert "Ctrl" in folder_panel.lbl_hint.text()
+    assert "Cmd" not in folder_panel.lbl_hint.text()
+    assert "Ctrl" in folder_panel.btn_batch_analyze.toolTip()
+    assert "Cmd" not in folder_panel.btn_batch_analyze.toolTip()
+
+    delete_dlg = DeleteConfirmDialog(db, [])
+    qtbot.addWidget(delete_dlg)
+    assert "回收站" in delete_dlg.radio_trash.text()
+    assert "废纸篓" not in delete_dlg.radio_trash.text()
+    assert "回收站" in delete_dlg.chk_confirm_perm.text()
+    assert "废纸篓" not in delete_dlg.chk_confirm_perm.text()
+    delete_dlg.close()
+
+    monkeypatch.setattr(win_native.sys, "platform", "darwin")
+    mac_folder_panel = FolderTreePanel()
+    qtbot.addWidget(mac_folder_panel)
+    assert "Cmd" in mac_folder_panel.lbl_hint.text()
+    assert "Ctrl" not in mac_folder_panel.lbl_hint.text()
+
+    mac_delete_dlg = DeleteConfirmDialog(db, [])
+    qtbot.addWidget(mac_delete_dlg)
+    assert "废纸篓" in mac_delete_dlg.radio_trash.text()
+    assert "回收站" not in mac_delete_dlg.radio_trash.text()
+    mac_delete_dlg.close()

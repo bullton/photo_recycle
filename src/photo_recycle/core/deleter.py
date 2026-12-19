@@ -34,6 +34,7 @@ from photo_recycle.models.types import (
     VolumeInfo,
 )
 from photo_recycle.storage.database import PhotoDatabase
+from photo_recycle.ui.win_native import system_trash_name
 
 
 def _safe_file_size(path: Path, fallback: int = 0) -> int:
@@ -195,8 +196,9 @@ def build_delete_plan(
 
     warnings: list[str] = []
     if has_network:
+        trash_name = system_trash_name()
         warnings.append(
-            "检测到 SMB/网络共享卷：网络共享盘通常不支持系统废纸篓，建议使用“移入同卷隔离区”（原子移动、可随时恢复）或确认后永久删除。"
+            f"检测到 SMB/网络共享卷：网络共享盘通常不支持系统{trash_name}，建议使用“移入同卷隔离区”（原子移动、可随时恢复）或确认后永久删除。"
         )
 
     return DeletePlan(

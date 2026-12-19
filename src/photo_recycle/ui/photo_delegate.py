@@ -60,6 +60,9 @@ class PhotoCardDelegate(QStyledItemDelegate):
         thumb_box = QRect(card.left() + 6, card.top() + 6, card.width() - 12, 168)
         painter.fillRect(thumb_box, QColor("#161618"))
 
+        f_name = QFont(option.font)
+        f_name.setPixelSize(12)
+
         if pixmap is not None and not pixmap.isNull():
             scaled = pixmap.scaled(
                 thumb_box.size(),
@@ -70,6 +73,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
             y = thumb_box.top() + (thumb_box.height() - scaled.height()) // 2
             painter.drawPixmap(x, y, scaled)
         else:
+            painter.setFont(f_name)
             painter.setPen(QColor("#6E6E74"))
             painter.drawText(thumb_box, Qt.AlignmentFlag.AlignCenter, "加载中…")
 
@@ -90,7 +94,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
         painter.drawRoundedRect(q_rect, 4, 4)
         painter.setPen(QColor("#FFFFFF"))
         f_bold = QFont(option.font)
-        f_bold.setPointSize(11)
+        f_bold.setPixelSize(11)
         f_bold.setBold(True)
         painter.setFont(f_bold)
         painter.drawText(q_rect, Qt.AlignmentFlag.AlignCenter, f"{rec.quality_score:.0f}")
@@ -98,7 +102,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
         # Top-right format badge (e.g. CR3+JPG+XMP)
         badge_text = rec.format_badge
         f_small = QFont(option.font)
-        f_small.setPointSize(10)
+        f_small.setPixelSize(10)
         painter.setFont(f_small)
         fm = painter.fontMetrics()
         bw = min(thumb_box.width() - 55, fm.horizontalAdvance(badge_text) + 12)
@@ -164,7 +168,7 @@ class PhotoCardDelegate(QStyledItemDelegate):
         painter.drawText(num_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, num_str)
 
         fn_rect = QRect(name_rect.left() + num_w + 2, name_rect.top(), max(20, name_rect.width() - num_w - 2), name_rect.height())
-        painter.setFont(option.font)
+        painter.setFont(f_name)
         painter.setPen(QColor("#ECECF0"))
         elided = painter.fontMetrics().elidedText(
             rec.filename, Qt.TextElideMode.ElideMiddle, fn_rect.width()

@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from photo_recycle.core.formats import is_ignored_entry
+from photo_recycle.ui.win_native import primary_modifier_name
 
 _PATH_ROLE = Qt.ItemDataRole.UserRole + 1
 _RAW_NAME_ROLE = Qt.ItemDataRole.UserRole + 2
@@ -153,10 +154,11 @@ class FolderTreePanel(QWidget):
         self.chk_include_subdirs.toggled.connect(self.include_subdirs_changed)
         layout.addWidget(self.chk_include_subdirs)
 
+        mod = primary_modifier_name()
         self.btn_batch_analyze = QPushButton("批量分析选中")
         self.btn_batch_analyze.setObjectName("PrimaryBtn")
         self.btn_batch_analyze.setEnabled(False)
-        self.btn_batch_analyze.setToolTip("使用 Shift 连续多选或 Cmd/Ctrl 点选多个文件夹后，点击即可排队批量分析")
+        self.btn_batch_analyze.setToolTip(f"使用 Shift 连续多选或 {mod} 点选多个文件夹后，点击即可排队批量分析")
         self.btn_batch_analyze.clicked.connect(self._on_batch_analyze_clicked)
         layout.addWidget(self.btn_batch_analyze)
 
@@ -173,7 +175,7 @@ class FolderTreePanel(QWidget):
         self.tree.customContextMenuRequested.connect(self._on_context_menu)
         layout.addWidget(self.tree, stretch=1)
 
-        self.lbl_hint = QLabel("Shift / Cmd(Ctrl) 可多选批量分析 · 绿星:全完 · 半红半绿:部分 · 无星:未分析")
+        self.lbl_hint = QLabel(f"Shift / {mod} 可多选批量分析 · 绿星:全完 · 半红半绿:部分 · 无星:未分析")
         self.lbl_hint.setWordWrap(True)
         self.lbl_hint.setStyleSheet("color: #9A9AA4; font-size: 11px;")
         layout.addWidget(self.lbl_hint)

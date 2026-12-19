@@ -519,7 +519,7 @@ class PhotoCompareDialog(QDialog):
         b_star = f" [{base.star_text}]" if base.rating > 0 else ""
         b_focus = f" · 焦点:{base.focus_label}" if base.focus_label else ""
         self.lbl_left_header.setText(
-            f"📌 固定基线  {base.filename}{b_star}\n"
+            f"★ 基线  {base.filename}{b_star}\n"
             f"质量 {base.quality_score:.1f}  |  锐度 {base.sharpness_score:.1f}{b_focus}"
         )
         self.lbl_left_status.setText(self._status_text(base.review_status))
@@ -532,7 +532,7 @@ class PhotoCompareDialog(QDialog):
         c_star = f" [{cand.star_text}]" if cand.rating > 0 else ""
         c_focus = f" · 焦点:{cand.focus_label}" if cand.focus_label else ""
         self.lbl_right_header.setText(
-            f"⚔️ 对比 [{cand_pos}/{cand_total}]  {cand.filename}{c_star}\n"
+            f"▸ 对比 [{cand_pos}/{cand_total}]  {cand.filename}{c_star}\n"
             f"质量 {cand.quality_score:.1f} ({q_diff:+.1f})  |  锐度 {cand.sharpness_score:.1f} ({s_diff:+.1f}){c_focus}"
         )
         self.lbl_right_status.setText(self._status_text(cand.review_status))
@@ -553,9 +553,9 @@ class PhotoCompareDialog(QDialog):
         for rec in self.photos:
             role_tag = ""
             if rec.id == self._baseline_id:
-                role_tag = "📌 基线"
+                role_tag = "★ 基线"
             elif rec.id == self._candidate_id:
-                role_tag = "⚔️ 对比"
+                role_tag = "▸ 对比"
             st = self._short_status(rec.review_status)
             meta = f"{rec.quality_score:.0f}分"
             if role_tag and st:
@@ -734,8 +734,8 @@ class PhotoCompareDialog(QDialog):
             return
         pid_int = int(pid)
         menu = QMenu(self.filmstrip)
-        act_pin = menu.addAction("📌 固定为对比基线")
-        act_cand = menu.addAction("⚔️ 放到右侧对比")
+        act_pin = menu.addAction("固定为对比基线")
+        act_cand = menu.addAction("放到右侧对比")
         menu.addSeparator()
         act_keep = menu.addAction("标记为保留")
         act_rej = menu.addAction("标记为待删")

@@ -42,7 +42,7 @@ from photo_recycle.ui.photo_delegate import PhotoCardDelegate
 from photo_recycle.ui.photo_grid import PhotoGridView
 from photo_recycle.ui.photo_model import PhotoListModel
 from photo_recycle.ui.theme import format_bytes
-from photo_recycle.ui.win_native import apply_dark_title_bar
+from photo_recycle.ui.win_native import apply_dark_title_bar, primary_modifier_name
 
 
 def deduplicate_scan_folders(folders: Sequence[Path], recursive: bool) -> list[Path]:
@@ -214,7 +214,7 @@ class MainWindow(QMainWindow):
         self.chk_auto_advance = QCheckBox("标记后自动跳下一张")
         self.chk_auto_advance.setChecked(True)
         sb.addPermanentWidget(self.chk_auto_advance)
-        clean_key = "Cmd+Backspace" if sys.platform == "darwin" else "Ctrl+Backspace"
+        clean_key = f"{primary_modifier_name()}+Backspace"
         sb.showMessage(
             f"快捷键: ←/→ 切换  |  X 待删  |  P 保留  |  U 重置  |  Space 100%/200%细节  |  C 对比/PK  |  {clean_key} 清理"
         )
@@ -818,7 +818,7 @@ class MainWindow(QMainWindow):
             return
         menu = QMenu(self.grid_view)
         if len(ids) >= 2:
-            act_pk = menu.addAction(f"⚔️ PK 对比选中的 {len(ids)} 张照片 (C)")
+            act_pk = menu.addAction(f"PK 对比选中的 {len(ids)} 张照片 (C)")
             act_pk.triggered.connect(self.open_photo_compare)
             menu.addSeparator()
         act_keep = menu.addAction(f"保留选中 ({len(ids)}张) (P)")

@@ -35,7 +35,7 @@ from photo_recycle.core.deleter import (
 from photo_recycle.models.types import DeleteMode, DeletePlan, DeleteResult
 from photo_recycle.storage.database import PhotoDatabase
 from photo_recycle.ui.theme import format_bytes
-from photo_recycle.ui.win_native import apply_dark_title_bar
+from photo_recycle.ui.win_native import apply_dark_title_bar, system_trash_name
 
 
 class _PlanWorker(QObject):
@@ -273,10 +273,11 @@ class DeleteConfirmDialog(QDialog):
         self.radio_quarantine = QRadioButton(
             "移入同卷隔离区（_PhotoRecycle_Trash）— SMB/NAS 瞬间原子移动，支持一键撤销恢复与彻底清空"
         )
-        self.radio_trash = QRadioButton("移入系统回收站（仅支持本地挂载卷）")
+        trash_name = system_trash_name()
+        self.radio_trash = QRadioButton(f"移入系统{trash_name}（仅支持本地挂载卷）")
         self.radio_permanent = QRadioButton("直接永久删除（立即释放空间，不可恢复）")
 
-        self.chk_confirm_perm = QCheckBox("我确认永久删除这些文件及关联 .xmp，且无法从回收站找回")
+        self.chk_confirm_perm = QCheckBox(f"我确认永久删除这些文件及关联 .xmp，且无法从{trash_name}找回")
         self.chk_confirm_perm.setStyleSheet("color: #FF8A8A; margin-left: 22px;")
         self.chk_confirm_perm.setVisible(False)
 
@@ -421,14 +422,15 @@ class DeleteConfirmDialog(QDialog):
         else:
             self.banner_warn.setVisible(False)
 
+        trash_name = system_trash_name()
         if p.has_network_volumes or not p.trash_supported:
             self.radio_trash.setEnabled(False)
-            self.radio_trash.setText("移入系统回收站（当前包含 SMB/网络卷，系统回收站不可用）")
+            self.radio_trash.setText(f"移入系统{trash_name}（当前包含 SMB/网络卷，系统{trash_name}不可用）")
             if not self.radio_permanent.isChecked():
                 self.radio_quarantine.setChecked(True)
         else:
             self.radio_trash.setEnabled(True)
-            self.radio_trash.setText("移入系统回收站（本地磁盘）")
+            self.radio_trash.setText(f"移入系统{trash_name}（本地磁盘）")
             if not self.radio_quarantine.isChecked() and not self.radio_permanent.isChecked():
                 self.radio_quarantine.setChecked(True)
 
