@@ -10,6 +10,17 @@ import cv2
 import numpy as np
 
 from photo_recycle.config import QualityThresholds
+from photo_recycle.core.ai import (
+    analyze_with_ai,
+    detect_ai_focus_candidates,
+    get_active_ai_backend,
+    get_ai_backend_label,
+    is_ai_backend_available,
+    register_ai_backend,
+    unregister_ai_backend,
+)
+from photo_recycle.core.ai.apple_vision import AppleVisionBackend
+from photo_recycle.core.ai.base import AIBackend
 from photo_recycle.core.clustering import cluster_photos
 from photo_recycle.core.quality import (
     analyze_image_quality,
@@ -19,7 +30,13 @@ from photo_recycle.core.quality import (
 )
 from photo_recycle.core.scanner import PhotoScanner
 from photo_recycle.core.vision_ai import _eye_aspect_ratio, analyze_with_apple_vision
-from photo_recycle.models.types import DefectFlag, FilterCriteria, PhotoRecord, VisionMetrics
+from photo_recycle.models.types import (
+    DefectFlag,
+    FilterCriteria,
+    FocusResult,
+    PhotoRecord,
+    VisionMetrics,
+)
 from photo_recycle.storage.database import PhotoDatabase
 from photo_recycle.storage.thumb_cache import ThumbCache
 from tests.conftest import make_blurred_rgb, make_sharp_rgb, make_solid_rgb, save_rgb_as_jpg
@@ -262,3 +279,89 @@ def test_real_apple_vision_smoke_if_permitted() -> None:
     assert res_solid is not None
     assert res_solid.aesthetic_score is not None
     assert res_solid.aesthetic_score < 0.0
+
+
+def test_ai_backend_protocol_and_router_fallback(tmp_path: Path, monkeypatch) -> None:
+    assert isinstance(AppleVisionBackend(), AIBackend)
+
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    monkeypatch.setenv("PHOTO_RECYCLE_CACHE_DIR", str(cache_dir))
+
+    lib = tmp_path / "ai_lib"
+    lib.mkdir()
+    save_rgb_as_jpg(make_sharp_rgb(seed=21), lib / "AI01.jpg")
+
+    analyze_metrics = VisionMetrics(
+        aesthetic_score=-0.35,
+        is_utility=True,
+        face_count=1,
+        face_quality=0.60,
+        face_sharpness=65.0,
+        min_eye_openness=0.09,
+        feature_vec=b"\x00\x3c" * 16,
+    )
+    focus_metrics = VisionMetrics(
+        eye_focus=FocusResult(x=0.42, y=0.31, label="人眼", source="vision_eye", confidence=0.95)
+    )
+
+    class FakeBackend:
+        def __init__(self) -> None:
+            self.analyze_calls = 0
+            self.focus_calls = 0
+
+        @property
+        def name(self) -> str:
+            return "fake_test_backend"
+
+        @property
+        def display_name(self) -> str:
+            return "Fake Vision"
+
+        def is_available(self) -> bool:
+            return True
+
+        def analyze(self, rgb, *, iso_value=None, high_iso_threshold=3200) -> VisionMetrics:
+            self.analyze_calls += 1
+            return analyze_metrics
+
+        def detect_focus_candidates(self, rgb) -> VisionMetrics:
+            self.focus_calls += 1
+            return focus_metrics
+
+    import photo_recycle.core.focus_detector as focus_mod
+    import photo_recycle.core.scanner as scanner_mod
+
+    # Simulate a non-macOS host: Apple Vision unavailable, routed backend takes over.
+    monkeypatch.setattr(scanner_mod, "is_vision_available", lambda: False)
+    monkeypatch.setattr(focus_mod, "is_vision_available", lambda: False)
+
+    backend = FakeBackend()
+    register_ai_backend(backend, prepend=True)
+    try:
+        assert is_ai_backend_available()
+        assert get_active_ai_backend() is backend
+        assert get_ai_backend_label() == "Fake Vision"
+
+        rgb = make_sharp_rgb(seed=21)
+        assert analyze_with_ai(rgb) is analyze_metrics
+        assert detect_ai_focus_candidates(rgb) is focus_metrics
+        assert backend.focus_calls == 1
+
+        db = PhotoDatabase(cache_dir / "fake_ai.db")
+        try:
+            scanner = PhotoScanner(db, ThumbCache(cache_dir), QualityThresholds(enable_apple_vision=True))
+            prog = scanner.scan_directory(lib, workers_override=2)
+            assert prog.processed == 1
+
+            rows = db.query_photos(FilterCriteria(category="portrait"))
+            assert len(rows) == 1
+            assert rows[0].vision_checked is True
+            assert rows[0].defect_flags & DefectFlag.EYES_CLOSED
+            assert rows[0].defect_flags & DefectFlag.UTILITY_OR_LOW_AESTHETIC
+        finally:
+            db.close()
+    finally:
+        unregister_ai_backend("fake_test_backend")
+
+    assert get_active_ai_backend() is not backend

@@ -14,6 +14,7 @@ from PIL import Image
 import numpy as np
 
 from photo_recycle.config import QualityThresholds
+from photo_recycle.core.ai import analyze_with_ai, is_ai_backend_available
 from photo_recycle.core.clustering import cluster_photos
 from photo_recycle.core.decoder import decode_for_analysis, extract_exif_metadata
 from photo_recycle.core.focus_detector import detect_smart_focus
@@ -116,12 +117,19 @@ class PhotoScanner:
             defect_flags = metrics.defect_flags
             quality_score = metrics.quality_score
 
-            if self.thresholds.enable_apple_vision and is_vision_available():
-                vm = analyze_with_apple_vision(
-                    rgb,
-                    iso_value=exif.iso_int,
-                    high_iso_threshold=self.thresholds.high_iso_denoise_threshold,
-                )
+            if self.thresholds.enable_apple_vision:
+                if is_vision_available():
+                    vm = analyze_with_apple_vision(
+                        rgb,
+                        iso_value=exif.iso_int,
+                        high_iso_threshold=self.thresholds.high_iso_denoise_threshold,
+                    )
+                elif is_ai_backend_available():
+                    vm = analyze_with_ai(
+                        rgb,
+                        iso_value=exif.iso_int,
+                        high_iso_threshold=self.thresholds.high_iso_denoise_threshold,
+                    )
                 if vm is not None:
                     vision_checked = True
                     aesthetic_score = vm.aesthetic_score
@@ -328,7 +336,9 @@ class PhotoScanner:
         rating_updates: list[tuple[int, int]] = []
         vision_backfill_ids: list[tuple[int, str]] = []
         skipped = 0
-        want_vision = self.thresholds.enable_apple_vision and is_vision_available()
+        want_vision = self.thresholds.enable_apple_vision and (
+            is_vision_available() or is_ai_backend_available()
+        )
 
         for asset in all_assets:
             prev = existing.get(asset.path)
@@ -370,6 +380,7 @@ class PhotoScanner:
 
         # Backfill Apple Vision metrics on previously scanned unchanged photos using local SSD WebP thumbs
         if vision_backfill_ids and not self._cancel_event.is_set():
+            analyze_backend = analyze_with_apple_vision if is_vision_available() else analyze_with_ai
             vis_updates = []
             for row_id, tkey in vision_backfill_ids:
                 if self._cancel_event.is_set():
@@ -383,7 +394,7 @@ class PhotoScanner:
                 try:
                     with Image.open(tp) as im:
                         thumb_rgb = np.asarray(im.convert("RGB"), dtype=np.uint8)
-                    vm = analyze_with_apple_vision(
+                    vm = analyze_backend(
                         thumb_rgb,
                         iso_value=rec_old.iso_value,
                         high_iso_threshold=self.thresholds.high_iso_denoise_threshold,

@@ -7,6 +7,7 @@ import math
 import cv2
 import numpy as np
 
+from photo_recycle.core.ai import detect_ai_focus_candidates, is_ai_backend_available
 from photo_recycle.core.quality import find_focus_center
 from photo_recycle.core.vision_ai import detect_vision_focus_candidates, is_vision_available
 from photo_recycle.core.yolo_detector import (
@@ -147,8 +148,11 @@ def detect_smart_focus(
       4. OpenCV Laplacian sharpness peak / image center fallback
     """
     vm = vision_metrics
-    if vm is None and enable_vision and is_vision_available():
-        vm = detect_vision_focus_candidates(rgb)
+    if vm is None and enable_vision:
+        if is_vision_available():
+            vm = detect_vision_focus_candidates(rgb)
+        elif is_ai_backend_available():
+            vm = detect_ai_focus_candidates(rgb)
 
     # Tier 1: Human Eye / Face
     if vm is not None and vm.eye_focus is not None:
