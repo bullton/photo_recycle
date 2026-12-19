@@ -219,7 +219,7 @@ class _FakeMenu:
         self._actions[label].trigger()
 
 
-def test_force_reanalyze_preserves_keep_reject_and_reprocesses_unchanged(
+def test_force_reanalyze_directory_reprocesses_unchanged_and_preserves_review_status(
     db_and_cache: tuple[PhotoDatabase, ThumbCache],
     tmp_path: Path,
     monkeypatch,
@@ -281,7 +281,7 @@ def test_force_reanalyze_preserves_keep_reject_and_reprocesses_unchanged(
     assert forced_again.skipped_unchanged == 0
 
 
-def test_force_reanalyze_entry_points_and_scanning_state(
+def test_ui_force_reanalyze_from_folder_tree_and_filter_bar(
     qtbot,
     db_and_cache: tuple[PhotoDatabase, ThumbCache],
     tmp_path: Path,
@@ -301,29 +301,27 @@ def test_force_reanalyze_entry_points_and_scanning_state(
     win.open_root_folder(root)
     fp = win.folder_panel
 
-    calls: list[tuple[list[Path], bool | None, bool]] = []
-
-    def fake_start_batch(folders, *, recursive=None, force=False) -> None:
-        calls.append(([Path(p) for p in folders], recursive, force))
-
     request_calls: list[tuple[Path, bool, bool]] = []
+    scan_calls: list[tuple[Path, bool, bool]] = []
 
     def fake_request_folder(root_dir, target_dir, recursive, *, force=False) -> None:
         request_calls.append((Path(target_dir), recursive, force))
 
-    monkeypatch.setattr(win, "start_batch_scan", fake_start_batch)
+    def fake_start_scan(path, *, target_dir=None, recursive=True, force=False) -> None:
+        scan_calls.append((Path(target_dir or path), recursive, force))
+
     monkeypatch.setattr(win, "_request_folder_scan", fake_request_folder)
+    monkeypatch.setattr(win, "start_scan_for_path", fake_start_scan)
 
     btn = win.filter_bar.btn_force_reanalyze
     assert btn is not None
     btn.trigger()
-    assert request_calls[-1] == (root.resolve(), True, True)
-    assert calls == []
+    assert request_calls[-1] == (root.resolve(), False, True)
 
     assert fp.select_folder_by_path(day1, emit_signal=True) is True
     qtbot.waitUntil(btn.isEnabled, timeout=2000)
     btn.trigger()
-    assert request_calls[-1] == (day1.resolve(), True, True)
+    assert request_calls[-1] == (day1.resolve(), False, True)
 
     win.filter_bar.set_scanning_state(active=True)
     assert btn.isEnabled() is False
@@ -337,15 +335,56 @@ def test_force_reanalyze_entry_points_and_scanning_state(
     assert "强制重新分析当前文件夹" in single_menu.labels
     assert "强制重新分析当前文件夹（含全部子目录）" in single_menu.labels
     single_menu.trigger("强制重新分析当前文件夹")
-    assert calls[-1] == ([day1.resolve()], None, True)
+    assert request_calls[-1] == (day1.resolve(), False, True)
+
+    fp._on_context_menu(QPoint(-1, -1))
+    single_menu = _FakeMenu.created[-1]
+    single_menu.trigger("强制重新分析当前文件夹（含全部子目录）")
+    assert request_calls[-1] == (day1.resolve(), True, True)
 
     assert len(fp.select_folders_by_paths([day1, day2])) == 2
     fp._on_context_menu(QPoint(-1, -1))
     multi_menu = _FakeMenu.created[-1]
     assert "强制重新分析选中的 2 个文件夹" in multi_menu.labels
     assert "强制重新分析选中的 2 个文件夹（含全部子目录）" in multi_menu.labels
+    multi_menu.trigger("强制重新分析选中的 2 个文件夹")
+    assert scan_calls[-1][1] is False
+    assert scan_calls[-1][2] is True
+    assert scan_calls[-1][0].name in {"Day1", "Day2"}
+
+    fp._on_context_menu(QPoint(-1, -1))
+    multi_menu = _FakeMenu.created[-1]
     multi_menu.trigger("强制重新分析选中的 2 个文件夹（含全部子目录）")
-    assert calls[-1][1] is True
-    assert calls[-1][2] is True
-    assert {p.name for p in calls[-1][0]} == {"Day1", "Day2"}
+    assert scan_calls[-1][1] is True
+    assert scan_calls[-1][2] is True
+
+    btn.trigger()
+    assert scan_calls[-1][1] is False
+    assert scan_calls[-1][2] is True
+    win.close()
+
+
+def test_force_reanalyze_without_target_prompts_directory_and_status(
+    qtbot,
+    db_and_cache: tuple[PhotoDatabase, ThumbCache],
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    db, cache = db_and_cache
+    win = MainWindow(db=db, thumb_cache=cache)
+    qtbot.addWidget(win)
+
+    prompted: list[bool] = []
+    monkeypatch.setattr(win, "_on_browse_dir", lambda: prompted.append(True))
+    win.filter_bar.btn_force_reanalyze.trigger()
+    assert prompted == [True]
+
+    root = tmp_path / "status_root"
+    root.mkdir()
+    save_rgb_as_jpg(make_sharp_rgb(seed=20), root / "status.jpg")
+    win.open_root_folder(root)
+
+    win.start_scan_for_path(root, target_dir=root, recursive=False, force=True)
+    assert "正在强制重新分析" in win.filter_bar.lbl_scan_status.text()
+    qtbot.waitUntil(lambda: win._scan_thread is None, timeout=5000)
     win.close()

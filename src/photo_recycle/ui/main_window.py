@@ -225,7 +225,7 @@ class MainWindow(QMainWindow):
         self.folder_panel.folder_selected.connect(self._on_folder_clicked)
         self.folder_panel.folders_selection_changed.connect(self._on_folders_selection_changed)
         self.folder_panel.batch_analyze_requested.connect(self._on_batch_analyze_requested)
-        self.folder_panel.force_reanalyze_requested.connect(self._on_folder_force_reanalyze_requested)
+        self.folder_panel.force_reanalyze_requested.connect(self._on_force_reanalyze_requested)
         self.folder_panel.include_subdirs_changed.connect(self._on_include_subdirs_toggled)
 
         # Virtualized thumbnail grid (Shift range + Cmd/Ctrl multi-select)
@@ -580,7 +580,7 @@ class MainWindow(QMainWindow):
         rec = bool(recursive_override) if recursive_override is not None else None
         self.start_batch_scan(paths, recursive=rec)
 
-    def _on_folder_force_reanalyze_requested(
+    def _on_force_reanalyze_requested(
         self, paths: list[Path], recursive_override: object
     ) -> None:
         rec = bool(recursive_override) if recursive_override is not None else None
@@ -594,10 +594,7 @@ class MainWindow(QMainWindow):
         force: bool = False,
     ) -> None:
         """Queue sequential analysis across multiple selected folders."""
-        if force and recursive is None:
-            rec_flag = True
-        else:
-            rec_flag = self.folder_panel.include_subdirs() if recursive is None else bool(recursive)
+        rec_flag = self.folder_panel.include_subdirs() if recursive is None else bool(recursive)
         targets = deduplicate_scan_folders(folders, recursive=rec_flag)
         if not targets:
             return
@@ -663,9 +660,15 @@ class MainWindow(QMainWindow):
             return
         target = self._selected_folder or self._active_root_path
         if target is None:
+            self._on_browse_dir()
             return
         root_dir = self._active_root_path or target
-        self._request_folder_scan(root_dir, target, True, force=True)
+        self._request_folder_scan(
+            root_dir,
+            target,
+            self.folder_panel.include_subdirs(),
+            force=True,
+        )
 
     def _on_start_scan(self) -> None:
         if len(self._selected_folders) > 1:
@@ -726,7 +729,10 @@ class MainWindow(QMainWindow):
         self.filter_bar.progress_bar.setRange(0, 0)
         scope_tag = "含子目录" if recursive else "仅当前层"
         prefix = f"[目录 {self._batch_done + 1}/{self._batch_total}] " if self._batch_total > 1 else ""
-        self.filter_bar.lbl_scan_status.setText(f"{prefix}正在检测 ({scope_tag}): {scan_target.name}…")
+        action_label = "正在强制重新分析" if force else "正在检测"
+        self.filter_bar.lbl_scan_status.setText(
+            f"{prefix}{action_label} ({scope_tag}): {scan_target.name}…"
+        )
         self._scan_thread.start()
 
     def _on_scan_progress(self, prog: ScanProgress) -> None:

@@ -1,6 +1,6 @@
 # PhotoRecycle Sprint 任务看板（Sprint Board）
 
-> **当前阶段**：Sprint 3（M3 + M4）— `US-11` 已完成；`US-12`/`US-14` 缺陷已修复待复核；`US-13` 已通过独立 QA 待 PO 验收；`US-15` 已开发完成待 QA（`Review`）  
+> **当前阶段**：Sprint 3（M3 + M4）— `US-11` 已完成；`US-12`/`US-14` 缺陷已修复待复核；`US-13` 已通过独立 QA 待 PO 验收；`US-15` 缺陷已修复待第 2 轮复核（`Review`，返工 1/2）  
 > **参考规划文档**：[WINDOWS_ADAPTATION_PLAN.md](../docs/WINDOWS_ADAPTATION_PLAN.md)（M0–M2 已完成）、[PRODUCT_ROADMAP.md](../docs/PRODUCT_ROADMAP.md)  
 > **流程规范真相源**：[rules.md](rules.md)
 
@@ -72,7 +72,7 @@ US-07 (W2-1) ──▶ US-08 (W2-2) ──▶ US-09 (W2-3) ──▶ US-10 (W2-4
 | `US-12` | YOLO 模型下载加固（超时/镜像回退）与 UI 模型状态/一键下载入口 | P1 | Tech Lead → Developer | `Review` | 1 | [US-12.md](specs/US-12.md) | [REV-12.md](reviews/REV-12.md) | 对应 `W3-2`；REV-12 D-1 `Major`/D-2 `Minor` 已修复（重置按目标路径判定；关闭线程延长等待并告警）；待第 2 轮独立复核（验收 `27 passed`） |
 | `US-13` | 抽象 `core/ai/base.py` 统一 `AIBackend` 接口并无损迁移 Apple Vision | P1 | Tech Lead → Developer | `PO Acceptance` | 0 | [US-13.md](specs/US-13.md) | [REV-13.md](reviews/REV-13.md) | 对应 `W4-1`；依赖：`US-11`；6 小文件；QA `PASS`（验收 `12 passed`） |
 | `US-14` | 实现 Windows 跨平台人脸/人眼焦点后端 `core/ai/onnx_face.py` 与 UI 切换 | P1 | Tech Lead → Developer | `Review` | 1 | [US-14.md](specs/US-14.md) | [REV-14.md](reviews/REV-14.md) | 对应 `W4-2`；依赖：`US-12`, `US-13`；5 文件；零新依赖；QA `PASS` 后按缺陷清单加固 D-1（注册统一单例）/D-2（可用性校验 detector），待复核（验收 `27 passed`） |
-| `US-15` | 支持用户强制重新分析指定文件夹（忽略未变更缓存并保留审阅标记） | P1 | Developer | `Review` | 0 | [US-15.md](specs/US-15.md) | - | 跨平台共用（Layer 1）；5 文件；无 Gate 2 变更；PO 批准基于当前 HEAD 优先插入开发，用于实测验证 M3/M4 效果 |
+| `US-15` | 支持用户强制重新分析指定文件夹（忽略未变更缓存并保留审阅标记） | P1 | Developer | `Review` | 1 | [US-15.md](specs/US-15.md) | [REV-15.md](reviews/REV-15.md) | 跨平台共用（Layer 1）；5 文件；无 Gate 2 变更；REV-15 D-1 `Major` 与 D-2~D-5 `Minor` 已修复（非递归入口按 include_subdirs 解析、无目标弹目录选择、强制状态文案、测试名对齐 AC-4），待第 2 轮独立复核（验收 `10 passed`） |
 
 ### Sprint 3 推荐串行执行依赖链
 ```text
@@ -101,6 +101,8 @@ US-11 (W3-1) ──▶ US-12 (W3-2) ──▶ US-13 (W4-1) ──▶ US-14 (W4-2
 | 2026-12-19 | **Gate 4（待 PO）** | `US-13` | 独立 QA 为 `PASS`（[REV-13.md](reviews/REV-13.md)）；等待 PO 验收，建议 Sprint 3 整批复核后关闭。 | ⏳ 待处理 |
 | 2026-12-19 | **缺陷修复** | `US-12`, `US-14` | 按 REV-12/REV-14 缺陷清单完成修复：US-12 D-1 显式默认路径下载后重置 `_DEFAULT_DETECTOR`、D-2 关闭时延长等待并告警；US-14 D-1 路由注册改用单例、D-2 `is_available()` 校验 detector 可创建；新增回归测试，聚合验收 `27 passed`（全量仅既有剪贴板环境问题失败）。 | 🔄 待复核 |
 | 2026-12-19 | **Gate 1（增补 Story）** | `US-15` | PO 已确认 `US-15.md` 并批准优先插入开发（基于当前已含 `US-12`/`US-14` 代码的 `HEAD`，不产生冲突），以支持对已扫目录强制重算并验证 AI 效果。 | ✅ 已关闭 |
+| 2026-12-19 | **QA 复核（Sprint 3 增补）** | `US-15` | 第 1 轮独立 QA 为 `CHANGES_REQUESTED`（[REV-15.md](reviews/REV-15.md)）：`Major` D-1 非递归“强制重新分析当前文件夹”被 `start_batch_scan` 按递归执行；已打回 `In Progress`（返工 1/2）。 | 🔄 进行中 |
+| 2026-12-19 | **缺陷修复** | `US-15` | 按 REV-15 清单完成修复：D-1 移除 `force` 对 `recursive=None` 的递归强制；D-2 无目标时调用 `_on_browse_dir()`；D-3 强制扫描状态显示“正在强制重新分析”；D-4 测试名对齐 AC-4；D-5 FilterBar 入口遵循 `include_subdirs()`；回归验收 `10 passed`。 | 🔄 待第 2 轮复核 |
 
 ---
 
@@ -110,4 +112,5 @@ US-11 (W3-1) ──▶ US-12 (W3-2) ──▶ US-13 (W4-1) ──▶ US-14 (W4-2
 - **M2（UI/DPI/原生体验，P0/P1）**：✅ 已完成（Sprint 2：`US-07` ~ `US-10` 全部 `Done`）
 - **M3（ONNX GPU 加速与下载，P1）**：🔄 `US-11` 已 Done；`US-12` 缺陷已修复，进入 `Review` 待复核
 - **M4（跨平台人像 AI 补齐，P1）**：🔄 `US-13` 独立 QA `PASS` 待 PO；`US-14` 缺陷加固后进入 `Review` 待复核
+- **US-15（强制重分析增补，P1）**：🔄 第 1 轮 QA `CHANGES_REQUESTED`（D-1 `Major`），返工 1/2
 - **M5（打包与文档，P2）**：`W5-1`~`W5-2`
