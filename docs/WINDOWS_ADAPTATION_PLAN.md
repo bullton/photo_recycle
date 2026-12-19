@@ -641,15 +641,15 @@ M5 (打包发布与文档 — P2)
        - `QScrollBar:horizontal`: 与 `vertical` 一致的 10px 暗色细滚动条。
      - 新增 `build_dark_palette() -> QPalette`：配置 `Window (#1E1E1E)`、`WindowText (#E0E0E0)`、`Base (#1B1B1D)`、`AlternateBase (#252526)`、`Text (#E0E0E0)`、`Button (#323236)`、`ButtonText (#E8E8E8)`、`Highlight (#0E639C)`、`HighlightedText (#FFFFFF)`。
   2. **`src/photo_recycle/main.py`**：
-     - 在创建 `QApplication` 前启用 Windows 高 DPI 精细缩放策略：
+     - 仅在非 macOS（`if sys.platform != "darwin":`）或 Windows（`if sys.platform == "win32":`）下启用精细缩放策略与 `Fusion` 深色调色板，**绝不改变 macOS 原生外观**（详见 `.scrum/platform-boundary.md`）：
        ```python
-       QApplication.setHighDpiScaleFactorRoundingPolicy(
-           Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
-       )
+       if sys.platform == "win32":
+           QApplication.setHighDpiScaleFactorRoundingPolicy(
+               Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
+           )
        ```
      - 创建 `QApplication` 后：
-       - `app.setStyle("Fusion")`
-       - `app.setPalette(build_dark_palette())`
+       - `if sys.platform != "darwin":` → `app.setStyle("Fusion")` 且 `app.setPalette(build_dark_palette())`
        - `app.setStyleSheet(DARK_STYLESHEET)`
        - 若存在 `get_app_dir() / "assets" / "icon.ico"`（或 `.png`），调用 `app.setWindowIcon(QIcon(str(icon_path)))`。
   3. **暗色标题栏挂接**：

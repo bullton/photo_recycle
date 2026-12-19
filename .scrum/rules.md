@@ -51,10 +51,11 @@ assets/                #（按需新增）应用图标等静态资源
 2. **线程安全**：
    - `PhotoDatabase` 运行于 SQLite WAL 模式，所有读写连接操作必须持有 `self._lock`（`threading.RLock()`）。
    - UI 后台任务使用 `QThread` / `QThreadPool` + `Signal` 回传结果 + `threading.Event` 取消控制，窗口关闭或销毁时必须提供并调用 `shutdown()` / 线程回收等待。
-3. **跨平台隔离**：
+3. **跨平台隔离**（三层界限权威清单见 [platform-boundary.md](platform-boundary.md)）：
    - Windows 专用 API（`ctypes.windll`、`dwmapi`、`ole32` COM、`winreg` 等）必须置于 `if sys.platform == "win32":` 保护块内，禁止在模块顶层无条件导入或调用。
    - macOS 专用 API（`Vision`、`Foundation`、`objc` 等）必须置于 `if sys.platform == "darwin":` 保护块内。
    - 涉及平台分支的核心函数优先支持 `platform_override: str | None = None` 参数，确保 macOS 与 Windows 逻辑均可跨平台单元测试。
+   - **保护双方原生观感与数据互通**：不得强制 macOS 切换 `Fusion` 风格；`index.json.gz` 与 SQLite Schema 必须双端 100% 兼容。
 4. **UI 规范**：
    - 保留现有关键控件 `objectName`（如 `PrimaryBtn`、`DangerBtn`、`KeepBtn`、`PhotoGridView`、`FolderTreeWidget`），以免破坏样式与测试选择器。
    - 跨平台自绘字体（`QPainter`）注意 DPI 差异（Windows 96 DPI 与 macOS 差异），避免硬编码导致徽章文字截断。
