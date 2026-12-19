@@ -24,7 +24,11 @@ from PySide6.QtWidgets import (
 )
 
 from photo_recycle.core.formats import is_ignored_entry
-from photo_recycle.ui.win_native import primary_modifier_name
+from photo_recycle.ui.win_native import (
+    file_manager_name,
+    primary_modifier_name,
+    reveal_in_file_manager,
+)
 
 _PATH_ROLE = Qt.ItemDataRole.UserRole + 1
 _RAW_NAME_ROLE = Qt.ItemDataRole.UserRole + 2
@@ -455,7 +459,24 @@ class FolderTreePanel(QWidget):
             act_rec = menu.addAction("分析当前文件夹（含全部子目录）")
         act_cur.triggered.connect(lambda: self.batch_analyze_requested.emit(paths, None))
         act_rec.triggered.connect(lambda: self.batch_analyze_requested.emit(paths, True))
+        if len(paths) == 1:
+            target_dir = paths[0]
+            menu.addSeparator()
+            act_reveal = menu.addAction(f"在{file_manager_name()}中打开")
+            act_copy = menu.addAction("复制文件夹路径")
+            act_reveal.triggered.connect(
+                lambda _checked=False, p=target_dir: reveal_in_file_manager(p)
+            )
+            act_copy.triggered.connect(
+                lambda _checked=False, p=str(target_dir): self._copy_path_to_clipboard(p)
+            )
         menu.exec(self.tree.viewport().mapToGlobal(pos))
+
+    @staticmethod
+    def _copy_path_to_clipboard(text: str) -> None:
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(text)
 
     def _on_refresh_clicked(self) -> None:
         if self._root_path is not None:

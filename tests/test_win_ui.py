@@ -340,3 +340,286 @@ def test_folder_tree_and_delete_dialog_use_windows_terminology(
     assert "废纸篓" in mac_delete_dlg.radio_trash.text()
     assert "回收站" not in mac_delete_dlg.radio_trash.text()
     mac_delete_dlg.close()
+
+
+def test_main_window_accepts_folder_drop(
+    qtbot,
+    db_and_cache,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PySide6.QtCore import QMimeData, QPointF, Qt, QUrl
+    from PySide6.QtGui import QDragEnterEvent, QDropEvent
+
+    from photo_recycle.ui.main_window import MainWindow
+
+    db, cache = db_and_cache
+    win = MainWindow(db=db, thumb_cache=cache)
+    qtbot.addWidget(win)
+    assert win.acceptDrops() is True
+
+    photo_dir = tmp_path / "dropped_album"
+    photo_dir.mkdir()
+    plain_file = tmp_path / "photo.jpg"
+    plain_file.write_bytes(b"img")
+
+    opened: list[Path] = []
+    monkeypatch.setattr(win, "open_root_folder", lambda p: opened.append(Path(p)))
+
+    def _make_drag_enter(mime: QMimeData) -> QDragEnterEvent:
+        return QDragEnterEvent(
+            QPointF(10.0, 10.0).toPoint(),
+            Qt.DropAction.CopyAction,
+            mime,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+
+    def _make_drop(mime: QMimeData) -> QDropEvent:
+        return QDropEvent(
+            QPointF(10.0, 10.0),
+            Qt.DropAction.CopyAction,
+            mime,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+
+    # Plain file -> ignored
+    file_mime = QMimeData()
+    file_mime.setUrls([QUrl.fromLocalFile(str(plain_file))])
+    ev_file = _make_drag_enter(file_mime)
+    win.dragEnterEvent(ev_file)
+    assert ev_file.isAccepted() is False
+
+    ev_drop_file = _make_drop(file_mime)
+    win.dropEvent(ev_drop_file)
+    assert ev_drop_file.isAccepted() is False
+    assert opened == []
+
+    # Remote URL -> ignored
+    url_mime = QMimeData()
+    url_mime.setUrls([QUrl("https://example.com/photos")])
+    ev_url = _make_drag_enter(url_mime)
+    win.dragEnterEvent(ev_url)
+    assert ev_url.isAccepted() is False
+
+    # Text only -> ignored
+    text_mime = QMimeData()
+    text_mime.setText(str(photo_dir))
+    ev_text = _make_drag_enter(text_mime)
+    win.dragEnterEvent(ev_text)
+    assert ev_text.isAccepted() is False
+
+    # Local directory -> accepted and triggers open_root_folder
+    dir_mime = QMimeData()
+    dir_mime.setUrls([QUrl.fromLocalFile(str(photo_dir))])
+    ev_dir = _make_drag_enter(dir_mime)
+    win.dragEnterEvent(ev_dir)
+    assert ev_dir.isAccepted() is True
+
+    ev_drop_dir = _make_drop(dir_mime)
+    win.dropEvent(ev_drop_dir)
+    assert ev_drop_dir.isAccepted() is True
+    assert opened == [photo_dir]
+    win.close()
+
+
+def test_inspector_cancel_pending_loads_clears_inflight(
+    qtbot,
+    db_and_cache,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from photo_recycle.models.types import PhotoRecord, ReviewStatus
+    from photo_recycle.ui import main_window
+    from photo_recycle.ui.inspector_panel import InspectorPanel
+
+    db, cache = db_and_cache
+    p1 = tmp_path / "a.jpg"
+    p2 = tmp_path / "b.jpg"
+    p1.write_bytes(b"a")
+    p2.write_bytes(b"b")
+
+    rec1 = PhotoRecord(
+        id=1,
+        root_id=1,
+        path=str(p1),
+        dir_path=str(tmp_path),
+        filename="a.jpg",
+        stem="a",
+        ext=".jpg",
+        is_raw=False,
+        file_size=1024,
+        mtime_ns=0,
+        capture_ts=0.0,
+        width=100,
+        height=100,
+        review_status=ReviewStatus.REJECT,
+    )
+    rec2 = PhotoRecord(
+        id=2,
+        root_id=1,
+        path=str(p2),
+        dir_path=str(tmp_path),
+        filename="b.jpg",
+        stem="b",
+        ext=".jpg",
+        is_raw=False,
+        file_size=1024,
+        mtime_ns=0,
+        capture_ts=0.0,
+        width=100,
+        height=100,
+        review_status=ReviewStatus.UNREVIEWED,
+    )
+
+    panel = InspectorPanel(cache)
+    qtbot.addWidget(panel)
+    panel.show_photo(rec1, position=1, total=2)
+    assert panel._full_res_timer.isActive() is True
+    assert panel._pending_req is not None
+    req_before = panel._req_id
+
+    panel.cancel_pending_loads()
+    assert panel._full_res_timer.isActive() is False
+    assert panel._pending_req is None
+    assert panel._req_id > req_before
+    assert panel._shutdown_event.is_set() is False
+
+    # Panel remains reusable for subsequent show_photo() calls
+    panel.show_photo(rec2, position=2, total=2)
+    assert panel._full_res_timer.isActive() is True
+    assert panel._pending_req is not None
+    assert panel._req_id > req_before + 1
+    panel.shutdown()
+
+    # MainWindow cleanup dialogs must call cancel_pending_loads before opening DeleteConfirmDialog
+    win = main_window.MainWindow(db=db, thumb_cache=cache)
+    qtbot.addWidget(win)
+    events: list[str] = []
+
+    monkeypatch.setattr(win.inspector, "cancel_pending_loads", lambda: events.append("cancel"))
+
+    class _DummyDeleteDialog:
+        class DialogCode:
+            Accepted = 1
+
+        def __init__(self, *args, **kwargs) -> None:
+            events.append("dialog")
+            self.result = None
+
+        def exec(self) -> int:
+            return 0
+
+    monkeypatch.setattr(main_window, "DeleteConfirmDialog", _DummyDeleteDialog)
+    monkeypatch.setattr(win.db, "get_rejected_photo_ids", lambda *a, **kw: [1])
+    monkeypatch.setattr(win.db, "get_non_kept_photo_ids", lambda *a, **kw: [1])
+    monkeypatch.setattr(
+        win.db,
+        "get_category_counts",
+        lambda *a, **kw: {"keep": 1, "reject": 1, "all": 1},
+    )
+
+    win._on_open_cleanup_dialog()
+    assert events == ["cancel", "dialog"]
+
+    events.clear()
+    win._on_open_cleanup_non_kept_dialog()
+    assert events == ["cancel", "dialog"]
+    win.close()
+
+
+def test_folder_tree_and_grid_copy_path_to_clipboard(
+    qtbot,
+    db_and_cache,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QApplication, QMenu
+
+    from photo_recycle.models.types import PhotoRecord, ReviewStatus, VolumeInfo
+    from photo_recycle.ui import folder_tree, main_window
+    from photo_recycle.ui.folder_tree import FolderTreePanel
+    from photo_recycle.ui.main_window import MainWindow
+
+    db, cache = db_and_cache
+    root_dir = tmp_path / "root"
+    sub_dir = root_dir / "day1"
+    sub_dir.mkdir(parents=True)
+    img_path = sub_dir / "IMG_0100.JPG"
+    img_path.write_bytes(b"jpgdata")
+
+    captured_menus: list[QMenu] = []
+
+    class _SpyMenu(QMenu):
+        def exec(self, *args, **kwargs):
+            captured_menus.append(self)
+            return None
+
+    monkeypatch.setattr(folder_tree, "QMenu", _SpyMenu)
+    monkeypatch.setattr(main_window, "QMenu", _SpyMenu)
+
+    # 1. FolderTreePanel single-folder context menu
+    folder_panel = FolderTreePanel()
+    qtbot.addWidget(folder_panel)
+    folder_panel.set_root_path(root_dir, select_root=False)
+    selected = folder_panel.select_folders_by_paths([sub_dir])
+    assert selected == [sub_dir.resolve()]
+
+    captured_menus.clear()
+    folder_panel._on_context_menu(QPoint(-10, -10))
+    assert len(captured_menus) == 1
+    tree_actions = {act.text(): act for act in captured_menus[0].actions() if not act.isSeparator()}
+    expected_open_label = f"在{win_native.file_manager_name()}中打开"
+    assert expected_open_label in tree_actions
+    assert "复制文件夹路径" in tree_actions
+
+    tree_actions["复制文件夹路径"].trigger()
+    cb = QApplication.clipboard()
+    assert cb is not None
+    assert cb.text() == str(sub_dir.resolve())
+
+    # 2. MainWindow grid context menu
+    win = MainWindow(db=db, thumb_cache=cache)
+    qtbot.addWidget(win)
+    root_id = db.get_or_create_root(
+        str(root_dir.resolve()),
+        VolumeInfo(
+            mount_point=str(tmp_path),
+            fs_type="ntfs",
+            is_network=False,
+            supports_trash=True,
+            recommended_workers=4,
+        ),
+    )
+    rec = PhotoRecord(
+        id=1,
+        root_id=root_id,
+        path=str(img_path.resolve()),
+        dir_path=str(sub_dir.resolve()),
+        filename=img_path.name,
+        stem=img_path.stem,
+        ext=".jpg",
+        is_raw=False,
+        file_size=len(b"jpgdata"),
+        mtime_ns=0,
+        capture_ts=0.0,
+        width=100,
+        height=100,
+        review_status=ReviewStatus.UNREVIEWED,
+    )
+    win.model.set_records([rec])
+    win.grid_view.select_single_row(0)
+
+    captured_menus.clear()
+    win._on_grid_context_menu(QPoint(5, 5))
+    assert len(captured_menus) == 1
+    grid_actions = {act.text(): act for act in captured_menus[0].actions() if not act.isSeparator()}
+    expected_reveal_label = f"在{win_native.file_manager_name()}中显示"
+    assert expected_reveal_label in grid_actions
+    assert "复制文件路径" in grid_actions
+
+    grid_actions["复制文件路径"].trigger()
+    assert cb.text() == rec.path
+    win.close()

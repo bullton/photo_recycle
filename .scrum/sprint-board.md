@@ -1,6 +1,6 @@
 # PhotoRecycle Sprint 任务看板（Sprint Board）
 
-> **当前阶段**：Sprint 2（M2 Windows UI/DPI/原生体验）— Gate 1 已由 PO 确认，自动串行执行 `US-07` → `US-10`  
+> **当前阶段**：Sprint 2（M2）— **里程碑级 Gate 4 待验收**（`US-07`~`US-10` 均已第 1 轮通过独立 QA 并本地 `auto-committed`，等待 PO 终验与 `git push`）  
 > **参考规划文档**：[WINDOWS_ADAPTATION_PLAN.md](../docs/WINDOWS_ADAPTATION_PLAN.md)（M0–M1 已导入本 Sprint）、[PRODUCT_ROADMAP.md](../docs/PRODUCT_ROADMAP.md)  
 > **流程规范真相源**：[rules.md](rules.md)
 
@@ -54,7 +54,7 @@ US-01 (W0-1) ──┬──▶ US-02 (W0-2)
 | `US-07` | 新增 Windows 原生适配层 `ui/win_native.py`（暗色标题栏/资源管理器定位/平台文案） | P0 | PO (auto-committed) | `PO Acceptance` | 0 | [US-07.md](specs/US-07.md) | [REV-07.md](reviews/REV-07.md) | 对应 `W2-1`；QA `PASS`（`3 passed`），已本地 `auto-committed` 待 Gate 4 |
 | `US-08` | 切换 Windows `Fusion` 深色风格、补全 QSS/字体栈并挂接暗色标题栏 | P0 | PO (auto-committed) | `PO Acceptance` | 0 | [US-08.md](specs/US-08.md) | [REV-08.md](reviews/REV-08.md) | 对应 `W2-2`；QA `PASS`（`7 passed` / 全量 `67 passed`），已本地 `auto-committed` 待 Gate 4 |
 | `US-09` | 修复 Windows 96 DPI 卡片字体溢出、Emoji 兼容与平台快捷键/术语统一 | P0 | PO (auto-committed) | `PO Acceptance` | 0 | [US-09.md](specs/US-09.md) | [REV-09.md](reviews/REV-09.md) | 对应 `W2-3`；QA `PASS`（`10 passed`），已本地 `auto-committed` 待 Gate 4 |
-| `US-10` | Windows 桌面原生集成（右键资源管理器定位/复制路径/拖放打开/清理前释放句柄） | P1 | Tech Lead → PO | `Spec Ready` | 0 | [US-10.md](specs/US-10.md) | - | 对应 `W2-4`；依赖：`US-05`, `US-07`, `US-09`（串行）；4 文件 |
+| `US-10` | Windows 桌面原生集成（右键资源管理器定位/复制路径/拖放打开/清理前释放句柄） | P1 | PO (auto-committed) | `PO Acceptance` | 0 | [US-10.md](specs/US-10.md) | [REV-10.md](reviews/REV-10.md) | 对应 `W2-4`；QA `PASS`（验收 `15 passed` / 全量 `72 passed`），已本地 `auto-committed` 待 Gate 4 |
 
 ### Sprint 2 串行执行依赖链
 ```text
@@ -76,6 +76,7 @@ US-07 (W2-1) ──▶ US-08 (W2-2) ──▶ US-09 (W2-3) ──▶ US-10 (W2-4
 | 2026-12-19 | **Gate 3** | `US-05` | `US-05` 连续 2 轮 QA 为 `CHANGES_REQUESTED`（[REV-05.md](reviews/REV-05.md)）；仅剩 D-5（`ctypes.c_long` → `ctypes.c_int32`），PO 已批准定点修复并继续串行推进 `US-06`。 | ✅ 已关闭 |
 | 2026-12-19 | **Gate 4（里程碑）** | `US-05`, `US-06` | Sprint 1 剩余批次全部完成独立 QA 审查（[REV-05.md](reviews/REV-05.md): `PASS`；[REV-06.md](reviews/REV-06.md): `PASS`，全量 `62 passed`），PO 已验收关闭（Sprint 1 / M0–M1 收官）。 | ✅ 已关闭 |
 | 2026-12-19 | **Gate 1（Sprint 2）** | `US-07`~`US-10` | PO 已确认 Sprint 2（M2）全部 4 份 Spec，批准按 `/teamwork` 串行自动推进至里程碑 Gate 4。 | ✅ 已关闭 |
+| 2026-12-19 | **Gate 4（Sprint 2 里程碑）** | `US-07`~`US-10` | Sprint 2（M2）全部 4 项 Story 均一次通过独立 QA 审查（[REV-07.md](reviews/REV-07.md)~[REV-10.md](reviews/REV-10.md) 全部 `PASS`，全量回归 `72 passed`）并已分别创建本地 commit（未 push），停在里程碑 Gate 4 等待 PO 终验与推送。 | ⏸️ 等待 PO 验收 |
 
 ---
 

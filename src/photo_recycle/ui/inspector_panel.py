@@ -411,6 +411,16 @@ class InspectorPanel(QWidget):
 
         self._build_ui()
 
+    def cancel_pending_loads(self) -> None:
+        """
+        Cancel scheduled/in-flight full-resolution decode tasks without shutting down the panel.
+        """
+        self._full_res_timer.stop()
+        self._pending_req = None
+        self._req_id += 1
+        self._pool.clear()
+        self._pool.waitForDone(500)
+
     def shutdown(self) -> None:
         if self._shutdown_event.is_set():
             return

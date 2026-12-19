@@ -8,8 +8,9 @@ from pathlib import Path
 from typing import Sequence
 
 from PySide6.QtCore import QItemSelectionModel, QObject, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut, QShowEvent
+from PySide6.QtGui import QCloseEvent, QDragEnterEvent, QDropEvent, QKeySequence, QShortcut, QShowEvent
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QFileDialog,
     QMainWindow,
@@ -42,7 +43,12 @@ from photo_recycle.ui.photo_delegate import PhotoCardDelegate
 from photo_recycle.ui.photo_grid import PhotoGridView
 from photo_recycle.ui.photo_model import PhotoListModel
 from photo_recycle.ui.theme import format_bytes
-from photo_recycle.ui.win_native import apply_dark_title_bar, primary_modifier_name
+from photo_recycle.ui.win_native import (
+    apply_dark_title_bar,
+    file_manager_name,
+    primary_modifier_name,
+    reveal_in_file_manager,
+)
 
 
 def deduplicate_scan_folders(folders: Sequence[Path], recursive: bool) -> list[Path]:
@@ -140,6 +146,7 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle("PhotoRecycle — 海量垃圾照片智能挑选与安全清理")
         self.resize(1420, 880)
+        self.setAcceptDrops(True)
 
         self._build_ui()
         self._bind_shortcuts()
@@ -827,7 +834,33 @@ class MainWindow(QMainWindow):
         act_keep.triggered.connect(lambda: self._mark_selected(ReviewStatus.KEEP))
         act_rej.triggered.connect(lambda: self._mark_selected(ReviewStatus.REJECT))
         act_rst.triggered.connect(lambda: self._mark_selected(ReviewStatus.UNREVIEWED))
+        target_rec: PhotoRecord | None = None
+        if clicked_idx.isValid():
+            target_rec = self.model.record_at(clicked_idx.row())
+        if target_rec is None:
+            target_rec = self._current_record()
+        if target_rec is None and len(ids) == 1:
+            selected_recs = self._selected_records_in_order()
+            if selected_recs:
+                target_rec = selected_recs[0]
+        if target_rec is not None:
+            target_path = target_rec.path
+            menu.addSeparator()
+            act_reveal = menu.addAction(f"在{file_manager_name()}中显示")
+            act_copy = menu.addAction("复制文件路径")
+            act_reveal.triggered.connect(
+                lambda _checked=False, p=target_path: reveal_in_file_manager(Path(p))
+            )
+            act_copy.triggered.connect(
+                lambda _checked=False, p=target_path: self._copy_path_to_clipboard(p)
+            )
         menu.exec(self.grid_view.viewport().mapToGlobal(pos))
+
+    @staticmethod
+    def _copy_path_to_clipboard(text: str) -> None:
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(text)
 
     def _selected_photo_ids(self) -> list[int]:
         indexes = self.grid_view.selectionModel().selectedIndexes()
@@ -1017,6 +1050,7 @@ class MainWindow(QMainWindow):
         if not rej_ids:
             QMessageBox.information(self, "无待清理照片", "请先使用 X 键或按钮标记需要删除的照片。")
             return
+        self.inspector.cancel_pending_loads()
         dlg = DeleteConfirmDialog(self.db, rej_ids, self)
         if dlg.exec() == DeleteConfirmDialog.DialogCode.Accepted and dlg.result is not None:
             res = dlg.result
@@ -1059,6 +1093,7 @@ class MainWindow(QMainWindow):
             if ans != QMessageBox.StandardButton.Yes:
                 return
 
+        self.inspector.cancel_pending_loads()
         dlg = DeleteConfirmDialog(
             self.db,
             non_kept_ids,
@@ -1085,6 +1120,32 @@ class MainWindow(QMainWindow):
         dlg = QuarantineManagerDialog(self.db, root_id=rid, parent=self)
         dlg.quarantine_changed.connect(self.refresh_grid)
         dlg.exec()
+
+    @staticmethod
+    def _extract_dropped_directory(mime_data) -> Path | None:
+        if mime_data is None or not mime_data.hasUrls():
+            return None
+        for url in mime_data.urls():
+            if not url.isLocalFile():
+                continue
+            local_path = Path(url.toLocalFile())
+            if local_path.is_dir():
+                return local_path
+        return None
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        if self._extract_dropped_directory(event.mimeData()) is not None:
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        local_dir = self._extract_dropped_directory(event.mimeData())
+        if local_dir is None:
+            event.ignore()
+            return
+        event.acceptProposedAction()
+        self.open_root_folder(local_dir)
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
