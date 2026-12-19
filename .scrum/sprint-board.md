@@ -1,6 +1,6 @@
 # PhotoRecycle Sprint 任务看板（Sprint Board）
 
-> **当前阶段**：Sprint 2（M2）已完成收口（`US-01`~`US-10` 全部 `Done`，待规划 Sprint 3 / M3）  
+> **当前阶段**：Sprint 3（M3 + M4）— Gate 1/2 已通过（`US-11`~`US-14` 待执行）  
 > **参考规划文档**：[WINDOWS_ADAPTATION_PLAN.md](../docs/WINDOWS_ADAPTATION_PLAN.md)（M0–M2 已完成）、[PRODUCT_ROADMAP.md](../docs/PRODUCT_ROADMAP.md)  
 > **流程规范真相源**：[rules.md](rules.md)
 
@@ -64,6 +64,23 @@ US-07 (W2-1) ──▶ US-08 (W2-2) ──▶ US-09 (W2-3) ──▶ US-10 (W2-4
 
 ---
 
+## 二（续2）、Sprint 3 任务表（M3 ONNX GPU 加速与下载 + M4 跨平台人像 AI 补齐）
+
+| Story ID | 标题 | 优先级 | 负责角色 | 状态 | 返工次数 | Spec | Review | 备注 |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| `US-11` | ONNX Runtime Windows GPU（CUDA/DirectML）自动路由与中文路径安全加载 | P1 | Tech Lead → Developer | `Spec Ready` | 0 | [US-11.md](specs/US-11.md) | - | 对应 `W3-1`；依赖：`US-03`；5 文件；**含 Gate 2 可选依赖** |
+| `US-12` | YOLO 模型下载加固（超时/镜像回退）与 UI 模型状态/一键下载入口 | P1 | Tech Lead → Developer | `Spec Ready` | 0 | [US-12.md](specs/US-12.md) | - | 对应 `W3-2`；依赖：`US-11`；5 文件 |
+| `US-13` | 抽象 `core/ai/base.py` 统一 `AIBackend` 接口并无损迁移 Apple Vision | P1 | Tech Lead → Developer | `Spec Ready` | 0 | [US-13.md](specs/US-13.md) | - | 对应 `W4-1`；依赖：`US-11`；6 小文件 |
+| `US-14` | 实现 Windows 跨平台人脸/人眼焦点后端 `core/ai/onnx_face.py` 与 UI 切换 | P1 | Tech Lead → Developer | `Spec Ready` | 0 | [US-14.md](specs/US-14.md) | - | 对应 `W4-2`；依赖：`US-12`, `US-13`；5 文件；零新依赖 |
+
+### Sprint 3 推荐串行执行依赖链
+```text
+US-11 (W3-1) ──▶ US-12 (W3-2) ──▶ US-13 (W4-1) ──▶ US-14 (W4-2)
+```
+*(提示：`US-12` 与 `US-13` 代码文件零重叠，也可并行；`US-11`→`US-12`→`US-14` 共用 `config.py`/`filter_bar.py`/`core/ai/__init__.py`，串行最稳。)*
+
+---
+
 ## 三、阻塞项与停顿门记录（Blockers & Stop Gates）
 
 | 日期 | 门禁 / 阻塞编号 | 关联 Story | 描述 | 状态 |
@@ -77,6 +94,7 @@ US-07 (W2-1) ──▶ US-08 (W2-2) ──▶ US-09 (W2-3) ──▶ US-10 (W2-4
 | 2026-12-19 | **Gate 4（里程碑）** | `US-05`, `US-06` | Sprint 1 剩余批次全部完成独立 QA 审查（[REV-05.md](reviews/REV-05.md): `PASS`；[REV-06.md](reviews/REV-06.md): `PASS`，全量 `62 passed`），PO 已验收关闭（Sprint 1 / M0–M1 收官）。 | ✅ 已关闭 |
 | 2026-12-19 | **Gate 1（Sprint 2）** | `US-07`~`US-10` | PO 已确认 Sprint 2（M2）全部 4 份 Spec，批准按 `/teamwork` 串行自动推进至里程碑 Gate 4。 | ✅ 已关闭 |
 | 2026-12-19 | **Gate 4（Sprint 2 里程碑）** | `US-07`~`US-10` | Sprint 2（M2）全部 4 项 Story 均一次通过独立 QA 审查（[REV-07.md](reviews/REV-07.md)~[REV-10.md](reviews/REV-10.md) 全部 `PASS`，全量回归 `72 passed`），PO 已验收关闭并推送至 `origin/main`。 | ✅ 已关闭 |
+| 2026-12-19 | **Gate 1 + Gate 2（Sprint 3）** | `US-11`~`US-14` | PO 已确认 `US-11`~`US-14` 全部 4 份 Spec，并批准 **`US-11`** 在 `pyproject.toml` 新增 Windows 可选依赖组（`win-dml` / `win-cuda`，带 `sys_platform == 'win32'` marker，不影响默认 `uv sync` 与 macOS）。 | ✅ 已关闭 |
 
 ---
 
@@ -84,6 +102,6 @@ US-07 (W2-1) ──▶ US-08 (W2-2) ──▶ US-09 (W2-3) ──▶ US-10 (W2-4
 
 - **M0–M1**：✅ 已完成（Sprint 1：`US-01` ~ `US-06` 全部 `Done`）
 - **M2（UI/DPI/原生体验，P0/P1）**：✅ 已完成（Sprint 2：`US-07` ~ `US-10` 全部 `Done`）
-- **M3（ONNX GPU 加速与下载，P1）**：`W3-1`~`W3-2`
-- **M4（跨平台人像 AI 补齐，P1）**：`W4-1`~`W4-2`
+- **M3（ONNX GPU 加速与下载，P1）**：🔄 已导入 Sprint 3（`US-11` ~ `US-12`，已过 Gate 1/2 待执行）
+- **M4（跨平台人像 AI 补齐，P1）**：🔄 已导入 Sprint 3（`US-13` ~ `US-14`，已过 Gate 1 待执行）
 - **M5（打包与文档，P2）**：`W5-1`~`W5-2`
