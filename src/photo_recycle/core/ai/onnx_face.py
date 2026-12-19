@@ -219,7 +219,7 @@ class OnnxFaceBackend:
             self._load_attempted = False
 
     def is_available(self) -> bool:
-        return self._resolve_path().is_file()
+        return self._ensure_detector() is not None
 
     def analyze(
         self,

@@ -243,10 +243,8 @@ def download_yolo_model(
     """Download YOLOv8n ONNX atomically via mirror fallback with progress and cancellation."""
     if dest_path is None:
         target = get_models_dir() / YOLO_MODEL_FILENAME
-        default_target: Path | None = target
     else:
         target = dest_path
-        default_target = None
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_suffix(".onnx.tmp")
 
@@ -276,8 +274,14 @@ def download_yolo_model(
             continue
 
         atomic_replace_safe(tmp, target)
-        if default_target is not None and _DEFAULT_DETECTOR is not None:
-            _DEFAULT_DETECTOR.reset_load_state()
+        if _DEFAULT_DETECTOR is not None:
+            default_path = get_models_dir() / YOLO_MODEL_FILENAME
+            try:
+                is_default_target = target.resolve() == default_path.resolve()
+            except OSError:
+                is_default_target = False
+            if is_default_target:
+                _DEFAULT_DETECTOR.reset_load_state()
         return target
 
     _remove_tmp(tmp)

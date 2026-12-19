@@ -171,6 +171,7 @@ def test_download_yolo_model_falls_back_to_mirror_and_reports_progress(
         return _FakeDownloadResponse(payload)
 
     monkeypatch.setattr(yolo_detector, "get_yolo_model_urls", lambda: [primary, mirror])
+    monkeypatch.setattr(yolo_detector, "get_models_dir", lambda: tmp_path / "models")
     monkeypatch.setattr(yolo_detector.urllib.request, "urlopen", fake_urlopen)
 
     dest = tmp_path / "nested" / "yolov8n.onnx"
@@ -187,6 +188,34 @@ def test_download_yolo_model_falls_back_to_mirror_and_reports_progress(
     assert progress[-1] == (len(payload), len(payload))
     assert all(total == len(payload) for _downloaded, total in progress)
     assert progress[0][0] == 64 * 1024
+
+
+def test_download_yolo_model_resets_detector_for_explicit_default_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    payload = b"\0" * 1_200_000
+    mirror = "https://mirror.example.test/yolov8n.onnx"
+    reset_calls: list[bool] = []
+
+    class FakeDetector:
+        def reset_load_state(self) -> None:
+            reset_calls.append(True)
+
+    monkeypatch.setattr(yolo_detector, "get_models_dir", lambda: models_dir)
+    monkeypatch.setattr(
+        yolo_detector.urllib.request,
+        "urlopen",
+        lambda url, timeout=None: _FakeDownloadResponse(payload),
+    )
+    monkeypatch.setattr(yolo_detector, "_DEFAULT_DETECTOR", FakeDetector())
+
+    dest = models_dir / yolo_detector.YOLO_MODEL_FILENAME
+    result = yolo_detector.download_yolo_model(dest, mirror)
+
+    assert result == dest
+    assert reset_calls == [True]
 
 
 def test_filter_bar_yolo_model_button_states_and_signal(

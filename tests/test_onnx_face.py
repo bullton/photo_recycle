@@ -8,12 +8,34 @@ import cv2
 import numpy as np
 import pytest
 
+import photo_recycle.core.ai.onnx_face as onnx_face_mod
 import photo_recycle.core.focus_detector as focus_mod
 import photo_recycle.ui.filter_bar as filter_bar_mod
+from photo_recycle.core.ai import get_onnx_face_backend
 from photo_recycle.core.ai.onnx_face import OnnxFaceBackend, parse_yunet_faces
 from photo_recycle.models.types import FocusResult, VisionMetrics
 from photo_recycle.ui.filter_bar import FilterBar
 from tests.conftest import make_sharp_rgb
+
+
+class _FakeResponse:
+    def __init__(self, payload: bytes) -> None:
+        self._payload = payload
+        self._pos = 0
+
+    def read(self, size: int = -1) -> bytes:
+        if self._pos >= len(self._payload):
+            return b""
+        end = len(self._payload) if size < 0 else min(len(self._payload), self._pos + size)
+        chunk = self._payload[self._pos : end]
+        self._pos = end
+        return chunk
+
+    def __enter__(self) -> "_FakeResponse":
+        return self
+
+    def __exit__(self, *_exc: object) -> bool:
+        return False
 
 
 def test_yunet_raw_faces_to_vision_metrics_and_eye_focus() -> None:
@@ -46,6 +68,33 @@ def test_onnx_face_graceful_degradation_when_model_missing(tmp_path: Path) -> No
     assert backend.is_available() is False
     assert backend.analyze(make_sharp_rgb()) is None
     assert backend.detect_focus_candidates(make_sharp_rgb()) is None
+
+    corrupt = tmp_path / "corrupt_yunet.onnx"
+    corrupt.write_bytes(b"\0" * 1500)
+    corrupt_backend = OnnxFaceBackend(model_path=corrupt)
+    assert corrupt_backend.is_available() is False
+
+
+def test_download_yunet_model_resets_registered_singleton(tmp_path: Path, monkeypatch) -> None:
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    payload = b"\0" * 150_000
+
+    monkeypatch.setattr(onnx_face_mod, "get_models_dir", lambda: models_dir)
+    monkeypatch.setattr(
+        onnx_face_mod.urllib.request,
+        "urlopen",
+        lambda url, timeout=None: _FakeResponse(payload),
+    )
+
+    backend = get_onnx_face_backend()
+    backend._detector = object()
+    backend._load_attempted = True
+
+    onnx_face_mod.download_yunet_model()
+
+    assert backend._detector is None
+    assert backend._load_attempted is False
 
 
 def test_detect_smart_focus_uses_onnx_face_eye_af_on_windows(monkeypatch) -> None:

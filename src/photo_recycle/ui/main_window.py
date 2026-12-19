@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import sys
 import threading
 from pathlib import Path
@@ -50,6 +51,8 @@ from photo_recycle.ui.win_native import (
     primary_modifier_name,
     reveal_in_file_manager,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def deduplicate_scan_folders(folders: Sequence[Path], recursive: bool) -> list[Path]:
@@ -125,6 +128,7 @@ class _ModelDownloadWorker(QObject):
         try:
             path = download_yolo_model(
                 self.dest_path,
+                timeout=10.0,
                 cancel_event=self.cancel_event,
                 progress_cb=lambda downloaded, total: self.progress.emit(downloaded, total),
             )
@@ -769,7 +773,10 @@ class MainWindow(QMainWindow):
         if self._model_thread is not None and self._model_thread.isRunning():
             self._model_thread.quit()
             if not self._model_thread.wait(3000):
-                self._model_thread.setParent(None)
+                _LOGGER.warning("YOLO model download thread still stopping; waiting for socket timeout")
+                if not self._model_thread.wait(10000):
+                    _LOGGER.warning("YOLO model download thread did not exit within 13s")
+                    self._model_thread.setParent(None)
 
     def _on_scan_batch_saved(self, root_id: int) -> None:
         roots = self.db.list_roots()
