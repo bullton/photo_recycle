@@ -1,6 +1,6 @@
 # PhotoRecycle Sprint 任务看板（Sprint Board）
 
-> **当前阶段**：Sprint 1 — `US-01`~`US-03` 已完成（`US-04`~`US-06` 待外部 Developer 对话执行）  
+> **当前阶段**：Sprint 1 — `US-01`~`US-04` 已完成（`US-05`~`US-06` 待外部 Developer 对话执行）  
 > **参考规划文档**：[WINDOWS_ADAPTATION_PLAN.md](../docs/WINDOWS_ADAPTATION_PLAN.md)（M0–M1 已导入本 Sprint）、[PRODUCT_ROADMAP.md](../docs/PRODUCT_ROADMAP.md)  
 > **流程规范真相源**：[rules.md](rules.md)
 
@@ -34,7 +34,7 @@ Done ◀──[Gate 4: PO 验收关闭]── PO Acceptance ◀──(QA PASS)�
 | `US-01` | 修复跨平台卷检测 Bug 并打通 Windows 全量 pytest 基线 | P0 | Done (PO Accepted) | `Done` | 0 | [US-01.md](specs/US-01.md) | [REV-01.md](reviews/REV-01.md) | 对应 `W0-1`；依赖：无；2 文件 |
 | `US-02` | 新增 Windows 开发环境初始化与启动脚本 | P1 | Done (PO Accepted) | `Done` | 0 | [US-02.md](specs/US-02.md) | [REV-02.md](reviews/REV-02.md) | 对应 `W0-2`；依赖：`US-01`；2 文件 |
 | `US-03` | 新增 Windows 路径规范化、长路径与安全文件操作工具 `core/win_fs.py` | P0 | Done (PO Accepted) | `Done` | 0 | [US-03.md](specs/US-03.md) | [REV-03.md](reviews/REV-03.md) | 对应 `W1-1`；依赖：`US-01`；2 文件 |
-| `US-04` | 增强 Windows 卷检测（可移动盘/真实FS）与系统目录忽略规则 | P0 | Tech Lead → Developer | `Spec Ready` | 0 | [US-04.md](specs/US-04.md) | - | 对应 `W1-2`；依赖：`US-03`；2 文件 |
+| `US-04` | 增强 Windows 卷检测（可移动盘/真实FS）与系统目录忽略规则 | P0 | Done (PO Accepted) | `Done` | 0 | [US-04.md](specs/US-04.md) | [REV-04.md](reviews/REV-04.md) | 对应 `W1-2`；依赖：`US-03`；2 文件 |
 | `US-05` | 接入长路径与 WinError 32/5 重试到删除/解码/缓存/便携索引 | P0 | Tech Lead → Developer | `Spec Ready` | 0 | [US-05.md](specs/US-05.md) | - | 对应 `W1-3`；依赖：`US-03`；5 文件 |
 | `US-06` | 修复 `config.py` 只读降级与数据库/便携索引路径大小写边界 | P0 | Tech Lead → Developer | `Spec Ready` | 0 | [US-06.md](specs/US-06.md) | - | 对应 `W1-4`；依赖：`US-03`（建议在 `US-05` 后）；4 文件 |
 
@@ -55,6 +55,7 @@ US-01 (W0-1) ──┬──▶ US-02 (W0-2)
 | 2026-12-19 | **Gate 1** | `US-01`~`US-06` | PO 已确认（`.scrum/` 纳入 Git，用于 Mac/Windows 多机协同，按顺序从 `US-01` 启动）。 | ✅ 已关闭 |
 | 2026-12-19 | **Gate 4** | `US-01` | `US-01` 已通过独立 QA 审查（[REV-01.md](reviews/REV-01.md): `PASS`，`44 passed`），PO 已验收关闭。 | ✅ 已关闭 |
 | 2026-12-19 | **Gate 4** | `US-02`, `US-03` | `US-02`（[REV-02.md](reviews/REV-02.md): `PASS`）与 `US-03`（[REV-03.md](reviews/REV-03.md): `PASS`）均通过独立 QA 审查（全量 `50 passed`），PO 已验收关闭。 | ✅ 已关闭 |
+| 2026-12-19 | **Gate 4** | `US-04` | `US-04` 已通过第 2 轮独立 QA 审查（[REV-04.md](reviews/REV-04.md): `PASS`，`14 passed`），PO 已验收关闭。 | ✅ 已关闭 |
 
 ---
 

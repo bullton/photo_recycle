@@ -17,13 +17,30 @@ from photo_recycle.config import (
     RAW_EXTENSIONS,
     SIDECAR_EXTENSIONS,
 )
+from photo_recycle.core.win_fs import normalize_display_path, to_fs_path
 from photo_recycle.models.types import VolumeInfo
 
 NETWORK_FS_TYPES: frozenset[str] = frozenset(
     {"smbfs", "afpfs", "nfs", "cifs", "webdav", "fuse.sshfs", "smb"}
 )
 
-_IGNORED_FILENAMES: frozenset[str] = frozenset({".ds_store", "thumbs.db", "desktop.ini"})
+_IGNORED_FILENAMES: frozenset[str] = frozenset(
+    {
+        ".ds_store",
+        "thumbs.db",
+        "desktop.ini",
+        "$recycle.bin",
+        "system volume information",
+        "$winreagent",
+        "$sysreset",
+        "config.msi",
+        "recovery",
+        "recycler",
+        "@eadir",
+        "#recycle",
+        "#snapshot",
+    }
+)
 _MOUNT_LINE_RE = re.compile(r"^.+?\s+on\s+(.+?)\s+\(([^,)]+)")
 
 
@@ -45,14 +62,15 @@ class DiscoveredAsset:
 
 
 def is_ignored_entry(name: str) -> bool:
-    """Return True for macOS AppleDouble files, quarantine dirs, and hidden dot entries."""
+    """Return True for macOS AppleDouble files, Windows/NAS system dirs, quarantine dirs, and hidden dot entries."""
     if not name:
         return True
-    if name == QUARANTINE_DIR_NAME or name == PORTABLE_DATA_DIR_NAME:
+    low = name.lower()
+    if low == QUARANTINE_DIR_NAME.lower() or low == PORTABLE_DATA_DIR_NAME.lower():
         return True
     if name.startswith("._") or name.startswith("."):
         return True
-    if name.lower() in _IGNORED_FILENAMES:
+    if low in _IGNORED_FILENAMES:
         return True
     return False
 
@@ -71,32 +89,34 @@ def discover_directory_assets(dir_path: Path) -> tuple[list[DiscoveredAsset], li
 
     Returns (discovered_image_assets, subdirectories_to_recurse).
     """
-    images_raw: list[tuple[os.DirEntry[str], Path, str, str, bool]] = []
+    images_raw: list[tuple[os.DirEntry[str], str, str, str, bool]] = []
     sidecar_map: dict[str, list[str]] = {}
     subdirs: list[Path] = []
-    dir_str = str(dir_path)
+    dir_str = normalize_display_path(dir_path)
+    scan_dir = to_fs_path(dir_str)
 
     try:
-        with os.scandir(dir_str) as it:
+        with os.scandir(scan_dir) as it:
             for entry in it:
                 name = entry.name
                 if is_ignored_entry(name):
                     continue
+                clean_path = normalize_display_path(entry.path)
                 try:
                     if entry.is_dir(follow_symlinks=False):
-                        subdirs.append(Path(entry.path))
+                        subdirs.append(Path(clean_path))
                         continue
                     if not entry.is_file(follow_symlinks=False):
                         continue
                 except OSError:
                     continue
 
-                p = Path(entry.path)
+                p = Path(clean_path)
                 ext = p.suffix.lower()
                 if ext in ALL_IMAGE_EXTENSIONS:
-                    images_raw.append((entry, p, p.stem, ext, ext in RAW_EXTENSIONS))
+                    images_raw.append((entry, clean_path, p.stem, ext, ext in RAW_EXTENSIONS))
                 elif ext in SIDECAR_EXTENSIONS:
-                    sidecar_map.setdefault(name.lower(), []).append(entry.path)
+                    sidecar_map.setdefault(name.lower(), []).append(clean_path)
     except OSError:
         return [], []
 
@@ -104,7 +124,7 @@ def discover_directory_assets(dir_path: Path) -> tuple[list[DiscoveredAsset], li
     groups: dict[str, list[DiscoveredAsset]] = {}
     assets: list[DiscoveredAsset] = []
 
-    for entry, p, stem, ext, is_raw in images_raw:
+    for entry, clean_path, stem, ext, is_raw in images_raw:
         try:
             st = entry.stat(follow_symlinks=False)
         except OSError:
@@ -112,7 +132,7 @@ def discover_directory_assets(dir_path: Path) -> tuple[list[DiscoveredAsset], li
         stem_lower = stem.lower()
         pair_key = f"{dir_str}\0{stem_lower}"
         asset = DiscoveredAsset(
-            path=entry.path,
+            path=clean_path,
             dir_path=dir_str,
             filename=entry.name,
             stem=stem,
@@ -202,12 +222,36 @@ def _default_win_drive_type(drive_root: str) -> int:
         return 0
 
 
+def _default_win_fs_name(drive_root: str) -> str:
+    """Query Win32 GetVolumeInformationW to return lowercase fs name ('ntfs', 'exfat', 'fat32', etc.)."""
+    try:
+        import ctypes
+
+        fs_name_buf = ctypes.create_unicode_buffer(256)
+        ok = ctypes.windll.kernel32.GetVolumeInformationW(
+            ctypes.c_wchar_p(drive_root),
+            None,
+            0,
+            None,
+            None,
+            None,
+            fs_name_buf,
+            len(fs_name_buf),
+        )
+        if ok and fs_name_buf.value:
+            return fs_name_buf.value.strip().lower()
+    except Exception:
+        pass
+    return ""
+
+
 def detect_volume_info(
     path: Path,
     mount_output_override: str | None = None,
     *,
     platform_override: str | None = None,
     win_drive_type_fn: Callable[[str], int] | None = None,
+    win_fs_name_fn: Callable[[str], str] | None = None,
 ) -> VolumeInfo:
     """Detect whether path resides on a local disk or network share (SMB/AFP/NFS)."""
     platform_name = platform_override or sys.platform
@@ -215,23 +259,56 @@ def detect_volume_info(
     cpu_workers = min(8, max(2, os.cpu_count() or 4))
 
     if platform_name == "win32":
-        norm = raw_str.replace("/", "\\")
+        norm = normalize_display_path(raw_str, platform_override="win32")
         is_unc = norm.startswith("\\\\")
         if is_unc:
             parts = [p for p in norm.split("\\") if p]
             mount_point = f"\\\\{parts[0]}\\{parts[1]}" if len(parts) >= 2 else norm
-            is_net = True
-        else:
-            drive_root = (norm[:2] + "\\") if (len(norm) >= 2 and norm[1] == ":") else norm[:3]
-            mount_point = drive_root.rstrip("\\") if len(drive_root) >= 2 else norm
-            dt_fn = win_drive_type_fn or _default_win_drive_type
-            is_net = dt_fn(drive_root) == 4  # DRIVE_REMOTE
+            return VolumeInfo(
+                mount_point=mount_point,
+                fs_type="smb",
+                is_network=True,
+                supports_trash=False,
+                recommended_workers=3,
+            )
+
+        drive_root = (norm[:2] + "\\") if (len(norm) >= 2 and norm[1] == ":") else norm[:3]
+        mount_point = drive_root.rstrip("\\") if len(drive_root) >= 2 else norm
+        dt_fn = win_drive_type_fn or _default_win_drive_type
+        fs_fn = win_fs_name_fn or _default_win_fs_name
+        drive_type = dt_fn(drive_root)
+        if drive_type == 4:  # DRIVE_REMOTE
+            return VolumeInfo(
+                mount_point=mount_point,
+                fs_type="smb",
+                is_network=True,
+                supports_trash=False,
+                recommended_workers=3,
+            )
+        if drive_type == 2:  # DRIVE_REMOVABLE (SD card / USB drive)
+            fs_name = (fs_fn(drive_root) or "").strip().lower() or "exfat"
+            return VolumeInfo(
+                mount_point=mount_point,
+                fs_type=fs_name,
+                is_network=False,
+                supports_trash=False,
+                recommended_workers=min(4, cpu_workers),
+            )
+        if drive_type == 5:  # DRIVE_CDROM
+            return VolumeInfo(
+                mount_point=mount_point,
+                fs_type="cdfs",
+                is_network=False,
+                supports_trash=False,
+                recommended_workers=2,
+            )
+        fs_name = (fs_fn(drive_root) or "").strip().lower() or "ntfs"
         return VolumeInfo(
             mount_point=mount_point,
-            fs_type="smb" if is_net else "ntfs",
-            is_network=is_net,
-            supports_trash=not is_net,
-            recommended_workers=3 if is_net else cpu_workers,
+            fs_type=fs_name,
+            is_network=False,
+            supports_trash=True,
+            recommended_workers=cpu_workers,
         )
 
     resolved = raw_str.replace("\\", "/") if platform_override is not None else raw_str
