@@ -17,6 +17,7 @@ from pillow_heif import register_heif_opener
 
 from photo_recycle.config import ANALYSIS_MAX_DIM
 from photo_recycle.core.formats import is_raw_file
+from photo_recycle.core.win_fs import to_fs_path
 from photo_recycle.models.types import ExifInfo
 
 # Enable HEIC / HEIF / AVIF decoding in Pillow
@@ -84,7 +85,7 @@ def extract_star_rating(
     # 1. Authoritative sidecar .xmp files (Lightroom / Bridge / Capture One)
     for sc in sidecars or ():
         try:
-            with open(sc, "rb") as f:
+            with open(to_fs_path(sc), "rb") as f:
                 data = f.read(262_144)
             rating = _parse_xmp_rating_bytes(data)
             if rating is not None:
@@ -105,8 +106,9 @@ def extract_star_rating(
 
     # 3. Embedded XMP packet inside image header or tail (e.g., JPEG APP1 or CR3 uuid box)
     try:
-        file_size = os.path.getsize(path)
-        with open(path, "rb") as f:
+        fs_path = to_fs_path(path)
+        file_size = os.path.getsize(fs_path)
+        with open(fs_path, "rb") as f:
             head = f.read(262_144)
             rating = _parse_xmp_rating_bytes(head)
             if rating is not None:
@@ -193,7 +195,7 @@ def extract_exif_metadata(
     exposure_time_sec: float | None = None
 
     try:
-        with open(path, "rb") as f:
+        with open(to_fs_path(path), "rb") as f:
             tags = exifread.process_file(f, details=False, strict=False)
     except OSError:
         tags = {}
@@ -344,18 +346,19 @@ def _decode_raw_opened(
 
 
 def _decode_raw(path: Path, max_dim: int | None, full_res: bool, exif: ExifInfo) -> tuple[np.ndarray, int, int]:
-    """Decode RAW using embedded preview first (20-50x faster), safe for Unicode paths on Windows."""
+    """Decode RAW using embedded preview first (20-50x faster), safe for Unicode/long paths on Windows."""
     path_str = str(path)
-    if sys.platform == "win32" and not path_str.isascii():
-        with open(path, "rb") as fp:
+    fs_path = to_fs_path(path)
+    if sys.platform == "win32" and (not path_str.isascii() or len(path_str) >= 240):
+        with open(fs_path, "rb") as fp:
             with rawpy.imread(fp) as raw:
                 return _decode_raw_opened(raw, max_dim=max_dim, full_res=full_res, exif=exif)
     try:
-        with rawpy.imread(path_str) as raw:
+        with rawpy.imread(fs_path) as raw:
             return _decode_raw_opened(raw, max_dim=max_dim, full_res=full_res, exif=exif)
     except Exception:
         if sys.platform == "win32":
-            with open(path, "rb") as fp:
+            with open(fs_path, "rb") as fp:
                 with rawpy.imread(fp) as raw:
                     return _decode_raw_opened(raw, max_dim=max_dim, full_res=full_res, exif=exif)
         raise
@@ -374,7 +377,7 @@ def decode_for_analysis(
         rgb, orig_w, orig_h = _decode_raw(path, max_dim=max_dim, full_res=False, exif=exif)
         return rgb, orig_w, orig_h, exif
 
-    with Image.open(path) as img:
+    with Image.open(to_fs_path(path)) as img:
         if img.format == "JPEG":
             try:
                 img.draft("RGB", (max_dim * 2, max_dim * 2))
@@ -406,6 +409,6 @@ def decode_full_resolution(path: Path) -> np.ndarray:
         rgb, _, _ = _decode_raw(path, max_dim=None, full_res=True, exif=exif)
         return rgb
 
-    with Image.open(path) as img:
+    with Image.open(to_fs_path(path)) as img:
         rgb, _, _ = _pil_to_rgb_resized(img, max_dim=None)
         return rgb

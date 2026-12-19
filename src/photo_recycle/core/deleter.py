@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import errno
 import os
-import shutil
-import stat
+import sys
 import threading
 import time
 import uuid
@@ -17,6 +15,14 @@ from send2trash import send2trash
 
 from photo_recycle.config import QUARANTINE_DIR_NAME
 from photo_recycle.core.formats import detect_volume_info, is_ignored_entry
+from photo_recycle.core.win_fs import (
+    atomic_replace_safe,
+    normalize_display_path,
+    normalize_path_key,
+    to_fs_path,
+    to_shell_path,
+    unlink_safe,
+)
 from photo_recycle.models.types import (
     DeleteMode,
     DeletePlan,
@@ -32,7 +38,7 @@ from photo_recycle.storage.database import PhotoDatabase
 
 def _safe_file_size(path: Path, fallback: int = 0) -> int:
     try:
-        return int(path.stat().st_size)
+        return int(os.stat(to_fs_path(path)).st_size)
     except OSError:
         return fallback
 
@@ -84,13 +90,13 @@ def build_delete_plan(
             return cached
         entries: dict[str, str] = {}
         try:
-            with os.scandir(dir_str) as it:
+            with os.scandir(to_fs_path(dir_str)) as it:
                 for entry in it:
                     if is_ignored_entry(entry.name):
                         continue
                     try:
                         if entry.is_file(follow_symlinks=False):
-                            entries[entry.name.lower()] = entry.path
+                            entries[entry.name.lower()] = normalize_display_path(entry.path)
                     except OSError:
                         continue
         except OSError:
@@ -128,11 +134,12 @@ def build_delete_plan(
         dir_entries = _get_dir_entries(rec.dir_path)
         fname_lower = rec.filename.lower()
         found_path = dir_entries.get(fname_lower)
-        if found_path is None and os.path.exists(rec.path):
+        if found_path is None and os.path.exists(to_fs_path(rec.path)):
             found_path = rec.path
 
-        if found_path is not None and rec.path not in seen_paths:
-            seen_paths.add(rec.path)
+        rec_key = normalize_path_key(rec.path)
+        if found_path is not None and rec_key not in seen_paths:
+            seen_paths.add(rec_key)
             sz = rec.file_size if rec.file_size > 0 else _safe_file_size(Path(rec.path), 0)
             items.append(
                 DeletePlanItem(
@@ -162,13 +169,14 @@ def build_delete_plan(
                 sidecar_candidates.append(exact_xmp)
 
             for sc_path in sidecar_candidates:
-                if sc_path in seen_paths:
+                sc_key = normalize_path_key(sc_path)
+                if sc_key in seen_paths:
                     continue
                 sp = Path(sc_path)
                 sc_entries = _get_dir_entries(str(sp.parent))
-                if sp.name.lower() not in sc_entries and not sp.exists():
+                if sp.name.lower() not in sc_entries and not os.path.exists(to_fs_path(sp)):
                     continue
-                seen_paths.add(sc_path)
+                seen_paths.add(sc_key)
                 sz = _safe_file_size(sp, 0)
                 items.append(
                     DeletePlanItem(
@@ -206,7 +214,7 @@ def build_delete_plan(
 
 
 def _unique_quarantine_dest(base_dest: Path) -> Path:
-    if not base_dest.exists():
+    if not os.path.exists(to_fs_path(base_dest)):
         return base_dest
     stem = base_dest.stem
     suffix = base_dest.suffix
@@ -214,7 +222,7 @@ def _unique_quarantine_dest(base_dest: Path) -> Path:
     counter = 1
     while True:
         cand = parent / f"{stem} ({counter}){suffix}"
-        if not cand.exists():
+        if not os.path.exists(to_fs_path(cand)):
             return cand
         counter += 1
 
@@ -228,20 +236,38 @@ def _ensure_parent_dir(
         return
     with dir_lock:
         if parent not in created_dirs:
-            parent.mkdir(parents=True, exist_ok=True)
+            os.makedirs(to_fs_path(parent), exist_ok=True)
             created_dirs.add(parent)
 
 
 def _unlink_safe(path: Path) -> None:
-    """Unlink a file, clearing Windows/POSIX read-only flag once on PermissionError."""
-    try:
-        os.unlink(path)
-    except PermissionError:
+    """Unlink a file using win_fs.unlink_safe (clears read-only bit and retries WinError 5/32/33)."""
+    unlink_safe(path)
+
+
+def _send2trash_safe(paths: str | list[str]) -> None:
+    """
+    Normalize paths with to_shell_path() (no \\\\?\\ prefix) and ensure COM STA initialization
+    on Windows worker threads before calling send2trash().
+    """
+    if isinstance(paths, list):
+        clean_paths: str | list[str] = [to_shell_path(p) for p in paths]
+    else:
+        clean_paths = to_shell_path(paths)
+
+    if sys.platform == "win32":
+        import ctypes
+
+        ole32 = ctypes.windll.ole32
+        hr = ole32.CoInitializeEx(None, 0x2)  # COINIT_APARTMENTTHREADED
+        hr_signed = ctypes.c_int32(hr).value if isinstance(hr, int) else -1
         try:
-            os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
-        except OSError:
-            pass
-        os.unlink(path)
+            send2trash(clean_paths)
+        finally:
+            if hr_signed >= 0:
+                ole32.CoUninitialize()
+    else:
+        send2trash(clean_paths)
 
 
 def _move_same_volume_first(
@@ -250,18 +276,12 @@ def _move_same_volume_first(
     created_dirs: set[Path] | None = None,
     dir_lock: threading.Lock | None = None,
 ) -> None:
-    """Use atomic os.replace on same volume (instant on SMB), fallback to shutil.move."""
+    """Use atomic_replace_safe on same volume (instant on SMB), fallback to shutil.move on EXDEV."""
     if created_dirs is not None and dir_lock is not None:
         _ensure_parent_dir(dest.parent, created_dirs, dir_lock)
     else:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.replace(src, dest)
-    except OSError as exc:
-        if exc.errno == errno.EXDEV or getattr(exc, "winerror", None) == 17:
-            shutil.move(str(src), str(dest))
-        else:
-            raise
+        os.makedirs(to_fs_path(dest.parent), exist_ok=True)
+    atomic_replace_safe(src, dest)
 
 
 def execute_delete_plan(
@@ -350,7 +370,7 @@ def execute_delete_plan(
         try:
             quar_path_str = ""
             if mode == DeleteMode.TRASH:
-                send2trash(str(src))
+                _send2trash_safe(str(src))
             elif mode == DeleteMode.QUARANTINE:
                 root_p = resolved_roots.get(item.root_path, Path(item.root_path))
                 rel = _relative_for_quarantine(src, item.root_path)
@@ -413,7 +433,7 @@ def execute_delete_plan(
                 chunk = plan.items[start : start + chunk_size]
                 paths = [str(it.path) for it in chunk]
                 try:
-                    send2trash(paths)
+                    _send2trash_safe(paths)
                     for it in chunk:
                         _record_outcome(it, "", None, False)
                         done_count += 1
@@ -483,9 +503,9 @@ def restore_quarantine_entries(
     def _restore_one(entry: DeletionLogEntry) -> tuple[DeletionLogEntry, str | None]:
         q_path = Path(entry.quarantine_path)
         orig_path = Path(entry.original_path)
-        if not q_path.exists():
+        if not os.path.exists(to_fs_path(q_path)):
             return entry, f"隔离区文件不存在: {q_path}"
-        if orig_path.exists():
+        if os.path.exists(to_fs_path(orig_path)):
             return entry, f"原路径已存在同名文件，无法覆盖恢复: {orig_path}"
         try:
             _move_same_volume_first(q_path, orig_path, created_dirs=created_dirs, dir_lock=dir_lock)
@@ -539,7 +559,7 @@ def empty_quarantine(
     freed_bytes = 0
     errors: list[str] = []
 
-    if not (quarantine_dir.exists() and quarantine_dir.is_dir()):
+    if not os.path.isdir(to_fs_path(quarantine_dir)):
         db.mark_quarantine_emptied(root_id=root_id)
         return 0, 0, []
 
@@ -548,7 +568,7 @@ def empty_quarantine(
 
     file_paths: list[Path] = []
     dir_paths: list[Path] = []
-    for dirpath, _, filenames in os.walk(quarantine_dir, topdown=False):
+    for dirpath, _, filenames in os.walk(to_fs_path(quarantine_dir), topdown=False):
         if cancel_event is not None and cancel_event.is_set():
             return 0, 0, []
         for fname in filenames:
@@ -599,7 +619,7 @@ def empty_quarantine(
     if not cancelled:
         for d in dir_paths:
             try:
-                os.rmdir(d)
+                os.rmdir(to_fs_path(d))
             except OSError:
                 pass
         if not errors:

@@ -260,3 +260,167 @@ def test_windows_fixed_drive_custom_fs_and_default_failure_fallback(
     )
     assert v_fix_fail.fs_type == "ntfs"
     assert v_fix_fail.supports_trash is True
+
+
+def test_send2trash_safe_strips_extended_prefix_before_calling_send2trash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import photo_recycle.core.deleter as deleter_mod
+
+    received: list[str | list[str]] = []
+    monkeypatch.setattr(deleter_mod, "send2trash", lambda p: received.append(p))
+
+    if sys.platform == "win32":
+        deleter_mod._send2trash_safe(r"\\?\d:\Photos/2025\IMG_0001.CR3")
+        deleter_mod._send2trash_safe(
+            [
+                r"\\?\UNC\nas\share\IMG_0002.JPG",
+                r"\\?\E:\DCIM/100CANON/IMG_0003.CR3",
+            ]
+        )
+        assert received == [
+            r"D:\Photos\2025\IMG_0001.CR3",
+            [
+                r"\\nas\share\IMG_0002.JPG",
+                r"E:\DCIM\100CANON\IMG_0003.CR3",
+            ],
+        ]
+    else:
+        deleter_mod._send2trash_safe("/Volumes/Photos/IMG_0001.CR3")
+        assert received == ["/Volumes/Photos/IMG_0001.CR3"]
+
+
+def test_decode_raw_long_or_unicode_path_uses_file_object_on_windows(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import numpy as np
+
+    import photo_recycle.core.decoder as decoder_mod
+    from photo_recycle.models.types import ExifInfo
+
+    real_platform = sys.platform
+    seen_args: list[object] = []
+
+    class _FakeRawCtx:
+        def __enter__(self) -> _FakeRawCtx:
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+    def _fake_imread(arg: object) -> _FakeRawCtx:
+        seen_args.append(arg)
+        return _FakeRawCtx()
+
+    monkeypatch.setattr(decoder_mod.sys, "platform", "win32")
+    if real_platform != "win32":
+        monkeypatch.setattr(
+            decoder_mod,
+            "to_fs_path",
+            lambda p, **_kw: to_fs_path(p, platform_override=real_platform),
+        )
+    monkeypatch.setattr(decoder_mod.rawpy, "imread", _fake_imread)
+    monkeypatch.setattr(
+        decoder_mod,
+        "_decode_raw_opened",
+        lambda *_args, **_kwargs: (np.zeros((2, 2, 3), dtype=np.uint8), 2, 2),
+    )
+
+    exif = ExifInfo(capture_ts=0.0)
+
+    # 1. Unicode (non-ASCII) path
+    unicode_file = tmp_path / "中文照片.CR3"
+    unicode_file.write_bytes(b"FAKE_RAW")
+    decoder_mod._decode_raw(unicode_file, max_dim=None, full_res=False, exif=exif)
+    assert len(seen_args) == 1
+    assert not isinstance(seen_args[0], (str, Path))
+    assert hasattr(seen_args[0], "read")
+
+    # 2. Long ASCII path (>= 240 chars)
+    long_base = tmp_path / ("a" * 50)
+    long_dir = long_base
+    while len(str(long_dir / "IMG_LONG.CR3")) < 250:
+        long_dir = long_dir / ("b" * 50)
+    long_file = long_dir / "IMG_LONG.CR3"
+    fs_long_dir = to_fs_path(long_dir, platform_override=real_platform)
+    try:
+        os.makedirs(fs_long_dir, exist_ok=True)
+        with open(to_fs_path(long_file, platform_override=real_platform), "wb") as fp:
+            fp.write(b"FAKE_RAW_LONG")
+        assert len(str(long_file)) >= 240
+        decoder_mod._decode_raw(long_file, max_dim=None, full_res=False, exif=exif)
+        assert len(seen_args) == 2
+        assert not isinstance(seen_args[1], (str, Path))
+        assert hasattr(seen_args[1], "read")
+    finally:
+        shutil.rmtree(to_fs_path(long_base, platform_override=real_platform), ignore_errors=True)
+
+
+def test_send2trash_safe_com_pairing_on_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ctypes
+
+    import photo_recycle.core.deleter as deleter_mod
+
+    monkeypatch.setattr(deleter_mod.sys, "platform", "win32")
+    monkeypatch.setattr(deleter_mod, "to_shell_path", lambda p: str(p))
+    monkeypatch.setattr(deleter_mod, "send2trash", lambda _p: None)
+
+    for hr_val, expect_uninit in [
+        (0, 1),             # S_OK
+        (1, 1),             # S_FALSE
+        (-2147417850, 0),   # RPC_E_CHANGED_MODE (signed)
+        (0x80010106, 0),    # RPC_E_CHANGED_MODE (unsigned 32-bit)
+    ]:
+        events: list[str] = []
+
+        def _fake_co_init(_reserved: object, mode: int, _hr: int = hr_val) -> int:
+            assert mode == 0x2  # COINIT_APARTMENTTHREADED
+            events.append("init")
+            return _hr
+
+        def _fake_co_uninit() -> None:
+            events.append("uninit")
+
+        fake_ctypes = SimpleNamespace(
+            c_int32=ctypes.c_int32,
+            windll=SimpleNamespace(
+                ole32=SimpleNamespace(
+                    CoInitializeEx=_fake_co_init,
+                    CoUninitialize=_fake_co_uninit,
+                )
+            ),
+        )
+        monkeypatch.setitem(sys.modules, "ctypes", fake_ctypes)
+        deleter_mod._send2trash_safe("IMG_0001.CR3")
+        assert events.count("init") == 1
+        assert events.count("uninit") == expect_uninit
+
+
+def test_thumb_cache_save_uses_atomic_replace_safe(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import numpy as np
+
+    import photo_recycle.storage.thumb_cache as thumb_mod
+    from photo_recycle.core.win_fs import atomic_replace_safe as real_atomic_replace
+
+    calls: list[tuple[str, Path]] = []
+
+    def _spy_atomic_replace(src: str | Path, dst: str | Path, **kwargs: object) -> None:
+        calls.append((str(src), Path(dst)))
+        real_atomic_replace(src, dst, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(thumb_mod, "atomic_replace_safe", _spy_atomic_replace)
+
+    cache = thumb_mod.ThumbCache(cache_dir=tmp_path)
+    rgb = np.zeros((16, 16, 3), dtype=np.uint8)
+    key = cache.make_key("D:/Photos/IMG_0001.JPG", 12345, 6789)
+    dest = cache.save_rgb(key, rgb)
+
+    assert dest.is_file()
+    assert len(calls) == 1
+    assert calls[0][1] == dest

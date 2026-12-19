@@ -11,6 +11,7 @@ import time
 from pathlib import Path, PurePosixPath
 
 from photo_recycle.config import PORTABLE_DATA_DIR_NAME, PORTABLE_INDEX_FILENAME
+from photo_recycle.core.win_fs import atomic_replace_safe, to_fs_path, unlink_safe
 from photo_recycle.models.types import PhotoRecord, ReviewStatus
 from photo_recycle.storage.database import PhotoDatabase
 from photo_recycle.storage.thumb_cache import ThumbCache
@@ -163,17 +164,18 @@ def export_root_portable_index(
 
     dest = resolved_root / PORTABLE_DATA_DIR_NAME / PORTABLE_INDEX_FILENAME
     try:
-        dest.parent.mkdir(parents=True, exist_ok=True)
+        fs_parent = to_fs_path(dest.parent)
+        os.makedirs(fs_parent, exist_ok=True)
         raw_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         gz_bytes = gzip.compress(raw_json, compresslevel=6)
-        fd, tmp_name = tempfile.mkstemp(prefix=".index_", suffix=".tmp", dir=str(dest.parent))
+        fd, tmp_name = tempfile.mkstemp(prefix=".index_", suffix=".tmp", dir=fs_parent)
         try:
             with os.fdopen(fd, "wb") as f:
                 f.write(gz_bytes)
-            os.replace(tmp_name, str(dest))
+            atomic_replace_safe(tmp_name, dest)
         except Exception:
             try:
-                os.unlink(tmp_name)
+                unlink_safe(tmp_name)
             except OSError:
                 pass
             raise
@@ -195,11 +197,13 @@ def import_root_portable_index(
     """
     resolved_root = root_dir.expanduser().resolve()
     idx_path = resolved_root / PORTABLE_DATA_DIR_NAME / PORTABLE_INDEX_FILENAME
-    if not idx_path.is_file():
+    fs_idx_path = to_fs_path(idx_path)
+    if not os.path.isfile(fs_idx_path):
         return 0, 0
 
     try:
-        raw_gz = idx_path.read_bytes()
+        with open(fs_idx_path, "rb") as f:
+            raw_gz = f.read()
         payload = json.loads(gzip.decompress(raw_gz).decode("utf-8"))
     except Exception:
         return 0, 0

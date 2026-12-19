@@ -11,6 +11,7 @@ import numpy as np
 from PIL import Image
 
 from photo_recycle.config import THUMB_MAX_DIM, THUMB_WEBP_QUALITY, get_cache_dir
+from photo_recycle.core.win_fs import atomic_replace_safe, unlink_safe
 
 
 class ThumbCache:
@@ -62,9 +63,11 @@ class ThumbCache:
         os.close(fd)
         try:
             img.save(tmp_name, format="WEBP", quality=quality, method=4)
-            os.replace(tmp_name, dest)
+            atomic_replace_safe(tmp_name, dest)
         except Exception:
-            if os.path.exists(tmp_name):
-                os.unlink(tmp_name)
+            try:
+                unlink_safe(tmp_name)
+            except FileNotFoundError:
+                pass
             raise
         return dest
