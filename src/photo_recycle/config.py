@@ -78,6 +78,26 @@ def get_yolo_model_urls() -> list[str]:
     return ordered
 
 
+YUNET_MODEL_FILENAME: str = "face_detection_yunet_2023mar.onnx"
+YUNET_MODEL_URL: str = (
+    "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
+)
+YUNET_MODEL_MIRROR_URL: str = (
+    "https://ghfast.top/https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
+)
+
+
+def get_yunet_model_urls() -> list[str]:
+    """Return ordered, deduplicated candidate URLs for the YuNet face model."""
+    ordered: list[str] = []
+    seen: set[str] = set()
+    for candidate in (YUNET_MODEL_URL, YUNET_MODEL_MIRROR_URL):
+        if candidate and candidate not in seen:
+            seen.add(candidate)
+            ordered.append(candidate)
+    return ordered
+
+
 def get_app_dir() -> Path:
     """Return application installation/project root directory."""
     if getattr(sys, "frozen", False):

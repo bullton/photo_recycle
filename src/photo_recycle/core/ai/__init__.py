@@ -6,6 +6,7 @@ import numpy as np
 
 from photo_recycle.core.ai.apple_vision import AppleVisionBackend
 from photo_recycle.core.ai.base import AIBackend
+from photo_recycle.core.ai.onnx_face import OnnxFaceBackend
 from photo_recycle.core.ai.ort_provider import (
     PREFERRED_ORDER,
     create_ort_session,
@@ -85,10 +86,12 @@ def detect_ai_focus_candidates(rgb: np.ndarray) -> VisionMetrics | None:
 
 
 register_ai_backend(AppleVisionBackend())
+register_ai_backend(OnnxFaceBackend())
 
 __all__ = [
     "AIBackend",
     "AppleVisionBackend",
+    "OnnxFaceBackend",
     "PREFERRED_ORDER",
     "analyze_with_ai",
     "create_ort_session",

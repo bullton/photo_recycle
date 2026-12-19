@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from photo_recycle.config import YOLO_MODEL_FILENAME, QualityThresholds, get_models_dir
+from photo_recycle.core.ai import get_ai_backend_label, is_ai_backend_available
 from photo_recycle.core.vision_ai import is_vision_available
 from photo_recycle.models.types import FilterCriteria, ScanRoot
 from photo_recycle.ui.theme import format_bytes
@@ -288,18 +289,10 @@ class FilterBar(QWidget):
         self.combo_workers.addItem("本地SSD高速 (8线程)", 8)
         cfg_row.addWidget(self.combo_workers)
 
-        self.chk_apple_vision = QCheckBox("Apple AI 增强")
-        vision_ok = is_vision_available()
-        self.chk_apple_vision.setChecked(vision_ok)
-        self.chk_apple_vision.setEnabled(vision_ok)
-        self.chk_apple_vision.setToolTip(
-            "利用 macOS Apple Vision 神经引擎检测闭眼、人脸失焦、低美学废片及语义连拍"
-            if vision_ok
-            else "当前系统不支持 Apple Vision 原生 AI"
-        )
-        self._thresholds.enable_apple_vision = vision_ok
+        self.chk_apple_vision = QCheckBox("本地 AI 增强")
         self.chk_apple_vision.toggled.connect(self._on_vision_toggled)
         cfg_row.addWidget(self.chk_apple_vision)
+        self.refresh_ai_backend_status()
 
         self.chk_hide_paired_jpg = QCheckBox("合并RAW+JPG")
         self.chk_hide_paired_jpg.setChecked(True)
@@ -397,6 +390,30 @@ class FilterBar(QWidget):
             return
         self.btn_yolo_model.setText("下载物体识别模型 (~12MB)")
         self.btn_yolo_model.setEnabled(True)
+
+    def refresh_ai_backend_status(self) -> None:
+        """Update the shared AI checkbox from the active cross-platform backend."""
+        if is_vision_available():
+            label = "Apple Vision"
+        elif is_ai_backend_available():
+            label = get_ai_backend_label() or "本地 AI"
+        else:
+            label = ""
+
+        if label:
+            self.chk_apple_vision.setText(f"本地 AI 增强 ({label})")
+            self.chk_apple_vision.setEnabled(True)
+            self.chk_apple_vision.setChecked(self._thresholds.enable_apple_vision)
+            self.chk_apple_vision.setToolTip(
+                f"使用 {label} 检测闭眼、人脸失焦、低美学废片及语义连拍"
+            )
+            self._thresholds.enable_apple_vision = self.chk_apple_vision.isChecked()
+        else:
+            self.chk_apple_vision.setText("本地 AI 增强 (未下载模型)")
+            self.chk_apple_vision.setEnabled(False)
+            self.chk_apple_vision.setChecked(False)
+            self.chk_apple_vision.setToolTip("当前系统无可用本地 AI 模型")
+            self._thresholds.enable_apple_vision = False
 
     def _on_vision_toggled(self, checked: bool) -> None:
         self._thresholds.enable_apple_vision = checked

@@ -71,7 +71,7 @@ US-07 (W2-1) ──▶ US-08 (W2-2) ──▶ US-09 (W2-3) ──▶ US-10 (W2-4
 | `US-11` | ONNX Runtime Windows GPU（CUDA/DirectML）自动路由与中文路径安全加载 | P1 | Done (PO Accepted) | `Done` | 0 | [US-11.md](specs/US-11.md) | [REV-11.md](reviews/REV-11.md) | 对应 `W3-1`；依赖：`US-03`；5 文件；**含 Gate 2 可选依赖**；QA `PASS`（验收 `9 passed`），PO 已验收关闭 |
 | `US-12` | YOLO 模型下载加固（超时/镜像回退）与 UI 模型状态/一键下载入口 | P1 | Tech Lead → Developer | `PO Acceptance` | 0 | [US-12.md](specs/US-12.md) | - | 对应 `W3-2`；依赖：`US-11`；5 文件；待独立整批复核（验收 `14 passed`） |
 | `US-13` | 抽象 `core/ai/base.py` 统一 `AIBackend` 接口并无损迁移 Apple Vision | P1 | Tech Lead → Developer | `PO Acceptance` | 0 | [US-13.md](specs/US-13.md) | - | 对应 `W4-1`；依赖：`US-11`；6 小文件；待独立整批复核（验收 `12 passed`） |
-| `US-14` | 实现 Windows 跨平台人脸/人眼焦点后端 `core/ai/onnx_face.py` 与 UI 切换 | P1 | Tech Lead → Developer | `Spec Ready` | 0 | [US-14.md](specs/US-14.md) | - | 对应 `W4-2`；依赖：`US-12`, `US-13`；5 文件；零新依赖 |
+| `US-14` | 实现 Windows 跨平台人脸/人眼焦点后端 `core/ai/onnx_face.py` 与 UI 切换 | P1 | Tech Lead → Developer | `PO Acceptance` | 0 | [US-14.md](specs/US-14.md) | - | 对应 `W4-2`；依赖：`US-12`, `US-13`；5 文件；零新依赖；待独立整批复核（验收 `18 passed`） |
 
 ### Sprint 3 推荐串行执行依赖链
 ```text
