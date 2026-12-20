@@ -48,46 +48,73 @@ class PhotoGridView(QListView):
         self._anchor_row = row
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
-        if event.button() == Qt.MouseButton.LeftButton:
-            idx = self.indexAt(event.position().toPoint())
-            model = self.model()
-            sel_model = self.selectionModel()
-            if idx.isValid() and model is not None and sel_model is not None:
-                self.setFocus()
-                row = idx.row()
+        if event.button() != Qt.MouseButton.LeftButton:
+            super().mousePressEvent(event)
+            return
+
+        idx = self.indexAt(event.position().toPoint())
+        model = self.model()
+        sel_model = self.selectionModel()
+        self.setFocus()
+
+        if not idx.isValid() or model is None or sel_model is None:
+            # Clicking the spacing/gutter between cards used to fall through to
+            # QListView, whose rubber-band selection turns a tiny mouse movement
+            # into an accidental block selection. Own the empty click instead:
+            # it clears the selection (or keeps it with Shift/Cmd/Ctrl) and never
+            # starts a rubber band.
+            if sel_model is not None:
                 mods = event.modifiers()
-                is_shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
-                is_cmd_ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
+                additive = bool(
+                    mods
+                    & (Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier)
+                )
+                if not additive:
+                    sel_model.clear()
+            event.accept()
+            return
 
-                if is_shift:
-                    cur_row = self.currentIndex().row() if self.currentIndex().isValid() else row
-                    if self._anchor_row is not None and 0 <= self._anchor_row < model.rowCount():
-                        anchor = self._anchor_row
-                    else:
-                        anchor = cur_row
-                    lo = min(anchor, row)
-                    hi = max(anchor, row)
-                    selection = QItemSelection(model.index(lo, 0), model.index(hi, 0))
-                    flags = (
-                        QItemSelectionModel.SelectionFlag.Select
-                        if is_cmd_ctrl
-                        else QItemSelectionModel.SelectionFlag.ClearAndSelect
-                    )
-                    sel_model.select(selection, flags)
-                    sel_model.setCurrentIndex(idx, QItemSelectionModel.SelectionFlag.NoUpdate)
-                    self._anchor_row = anchor
-                elif is_cmd_ctrl:
-                    sel_model.select(idx, QItemSelectionModel.SelectionFlag.Toggle)
-                    sel_model.setCurrentIndex(idx, QItemSelectionModel.SelectionFlag.NoUpdate)
-                    self._anchor_row = row
-                else:
-                    sel_model.select(idx, QItemSelectionModel.SelectionFlag.ClearAndSelect)
-                    sel_model.setCurrentIndex(idx, QItemSelectionModel.SelectionFlag.NoUpdate)
-                    self._anchor_row = row
+        row = idx.row()
+        mods = event.modifiers()
+        is_shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
+        is_cmd_ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
 
-                event.accept()
-                return
-        super().mousePressEvent(event)
+        if is_shift:
+            cur_row = self.currentIndex().row() if self.currentIndex().isValid() else row
+            if self._anchor_row is not None and 0 <= self._anchor_row < model.rowCount():
+                anchor = self._anchor_row
+            else:
+                anchor = cur_row
+            lo = min(anchor, row)
+            hi = max(anchor, row)
+            selection = QItemSelection(model.index(lo, 0), model.index(hi, 0))
+            flags = (
+                QItemSelectionModel.SelectionFlag.Select
+                if is_cmd_ctrl
+                else QItemSelectionModel.SelectionFlag.ClearAndSelect
+            )
+            sel_model.select(selection, flags)
+            sel_model.setCurrentIndex(idx, QItemSelectionModel.SelectionFlag.NoUpdate)
+            self._anchor_row = anchor
+        elif is_cmd_ctrl:
+            sel_model.select(idx, QItemSelectionModel.SelectionFlag.Toggle)
+            sel_model.setCurrentIndex(idx, QItemSelectionModel.SelectionFlag.NoUpdate)
+            self._anchor_row = row
+        else:
+            sel_model.select(idx, QItemSelectionModel.SelectionFlag.ClearAndSelect)
+            sel_model.setCurrentIndex(idx, QItemSelectionModel.SelectionFlag.NoUpdate)
+            self._anchor_row = row
+
+        event.accept()
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if event.buttons() & Qt.MouseButton.LeftButton:
+            # Rubber-band (box) selection is intentionally disabled: even with the
+            # press handled above, QListView can still start a box selection on a
+            # left-button move. Swallow those moves so a click can never become one.
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.matches(QKeySequence.StandardKey.SelectAll):

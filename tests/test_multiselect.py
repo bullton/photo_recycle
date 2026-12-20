@@ -37,6 +37,26 @@ def _selected_rows(grid) -> set[int]:
     return {idx.row() for idx in grid.selectionModel().selectedIndexes()}
 
 
+def _empty_viewport_point(grid) -> QPointF:
+    viewport = grid.viewport()
+    for x in range(viewport.width() - 4, 4, -19):
+        for y in range(viewport.height() - 4, 4, -19):
+            pos = QPointF(x, y)
+            if not grid.indexAt(pos.toPoint()).isValid():
+                return pos
+    raise AssertionError("viewport has no empty point to click")
+
+
+def _grid_mouse_event(
+    kind: QMouseEvent.Type,
+    pos: QPointF,
+    modifiers: Qt.KeyboardModifier = Qt.KeyboardModifier.NoModifier,
+    button: Qt.MouseButton = Qt.MouseButton.LeftButton,
+    buttons: Qt.MouseButton = Qt.MouseButton.LeftButton,
+) -> QMouseEvent:
+    return QMouseEvent(kind, pos, pos, button, buttons, modifiers)
+
+
 def test_photo_grid_shift_range_and_cmd_ctrl_toggle_selection(
     qtbot,
     db_and_cache: tuple[PhotoDatabase, ThumbCache],
@@ -155,5 +175,68 @@ def test_multi_folder_selection_batch_analysis_and_deduplication(
     filenames = {win.model.record_at(i).filename for i in range(win.model.rowCount())}
     assert filenames == {"d1.jpg", "d3.jpg"}
     assert "批量分析完成" in win.filter_bar.lbl_scan_status.text()
+
+    assert win.close() is True
+
+
+def _show_grid_window(qtbot, db: PhotoDatabase, cache: ThumbCache, tmp_path: Path) -> MainWindow:
+    lib = tmp_path / "grid_empty_click"
+    lib.mkdir()
+    for i in range(6):
+        save_rgb_as_jpg(make_sharp_rgb(w=400, h=300, seed=40 + i), lib / f"IMG_{i:02d}.jpg")
+
+    PhotoScanner(db, cache, QualityThresholds()).scan_directory(lib, workers_override=2)
+
+    win = MainWindow(db=db, thumb_cache=cache)
+    win.resize(1200, 820)
+    win.show()
+    qtbot.addWidget(win)
+    qtbot.waitUntil(lambda: win.model.rowCount() == 6, timeout=3000)
+    return win
+
+
+def test_empty_gutter_click_does_not_start_rubber_band_selection(
+    qtbot,
+    db_and_cache: tuple[PhotoDatabase, ThumbCache],
+    tmp_path: Path,
+) -> None:
+    win = _show_grid_window(qtbot, db_and_cache[0], db_and_cache[1], tmp_path)
+    grid = win.grid_view
+
+    # Start from a known single selection.
+    _click_grid_row(grid, 1)
+    assert _selected_rows(grid) == {1}
+
+    # Pressing the gutter between cards clears the selection instead of arming
+    # the rubber band.
+    empty = _empty_viewport_point(grid)
+    grid.mousePressEvent(_grid_mouse_event(QMouseEvent.Type.MouseButtonPress, empty))
+    assert _selected_rows(grid) == set()
+
+    # A drag originating from that empty press must not box-select any cards.
+    card_center = QPointF(grid.visualRect(grid.model().index(0, 0)).center())
+    grid.mouseMoveEvent(
+        _grid_mouse_event(
+            QMouseEvent.Type.MouseMove,
+            card_center,
+            button=Qt.MouseButton.NoButton,
+        )
+    )
+    assert _selected_rows(grid) == set()
+
+    # Normal card clicks still select exactly one photo.
+    _click_grid_row(grid, 4)
+    assert _selected_rows(grid) == {4}
+
+    # Cmd/Ctrl + empty click keeps the existing selection.
+    empty = _empty_viewport_point(grid)
+    grid.mousePressEvent(
+        _grid_mouse_event(
+            QMouseEvent.Type.MouseButtonPress,
+            empty,
+            Qt.KeyboardModifier.ControlModifier,
+        )
+    )
+    assert _selected_rows(grid) == {4}
 
     assert win.close() is True
