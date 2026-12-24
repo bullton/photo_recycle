@@ -1324,10 +1324,32 @@ class MainWindow(QMainWindow):
     def _on_compare_dialog_closed(self) -> None:
         self._compare_dialog = None
 
+    def open_burst_compare(self, burst_group_id: int) -> PhotoCompareDialog | None:
+        photos = self.db.get_burst_group_photos(burst_group_id)
+        if len(photos) < 2:
+            return None
+        best_id = next((p.id for p in photos if p.is_burst_best), photos[0].id)
+        if self._compare_dialog is not None:
+            self._compare_dialog.close()
+            self._compare_dialog = None
+        dlg = PhotoCompareDialog(
+            self.db,
+            self.thumb_cache,
+            photos,
+            baseline_id=best_id,
+            window_title=f"连拍组 #{burst_group_id} 双图锁定对比（共 {len(photos)} 张）",
+            parent=self,
+        )
+        dlg.statuses_changed.connect(self._on_compare_statuses_changed)
+        dlg.finished.connect(self._on_compare_dialog_closed)
+        self._compare_dialog = dlg
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+        return dlg
+
     def _on_open_burst_compare(self, burst_group_id: int) -> None:
-        dlg = BurstCompareDialog(self.db, self.thumb_cache, burst_group_id, self)
-        dlg.statuses_updated.connect(lambda: self.refresh_grid(preserve_photo_id=self._current_record().id if self._current_record() else None))
-        dlg.exec()
+        self.open_burst_compare(burst_group_id)
 
     def _on_open_cleanup_dialog(self) -> None:
         rid, dir_str, inc_sub = self._current_scope()

@@ -1,6 +1,6 @@
 # PhotoRecycle Sprint 任务看板（Sprint Board）
 
-> **当前阶段**：Sprint 3（M3 + M4 + US-15）、M5 前聚焦增强（`US-16` / `US-17`）及体验修复 `US-18` 全部 `Done`；待规划 **M5（打包与文档，`W5-1`~`W5-2`）**或排查已知连拍/星级失败测试
+> **当前阶段**：`US-19`（双图对比任意侧锁定与连拍直达选图）已通过独立 QA 并本地 `auto-committed`，**停在 Gate 4 等待 PO 终验与推送**
 > **参考规划文档**：[WINDOWS_ADAPTATION_PLAN.md](../docs/WINDOWS_ADAPTATION_PLAN.md)（M0–M2 已完成）、[PRODUCT_ROADMAP.md](../docs/PRODUCT_ROADMAP.md)  
 > **流程规范真相源**：[rules.md](rules.md)
 
@@ -107,6 +107,14 @@ US-16 (人眼 + 通用主体合焦) ──▶ US-17 (鸟眼 + 动物眼 ONNX)
 
 ---
 
+## 二（续5）、连拍双图锁定选图体验增强
+
+| Story ID | 标题 | 优先级 | 负责角色 | 状态 | 返工次数 | Spec | Review | 备注 |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| `US-19` | 双图对比支持任意侧锁定、原地切换锁定与连拍组直达选图 | P1 | PO (auto-committed) | `PO Acceptance` | 0 | [US-19.md](specs/US-19.md) | [REV-19.md](reviews/REV-19.md) | 跨平台共用（Layer 1）；3 文件；QA `PASS`（`14 passed`，1 项无关 Windows 剪贴板锁），已本地 `auto-committed` 待 Gate 4 |
+
+---
+
 ## 三、阻塞项与停顿门记录（Blockers & Stop Gates）
 
 | 日期 | 门禁 / 阻塞编号 | 关联 Story | 描述 | 状态 |
@@ -136,6 +144,8 @@ US-16 (人眼 + 通用主体合焦) ──▶ US-17 (鸟眼 + 动物眼 ONNX)
 | 2026-12-20 | **Gate 1（体验修复增补）** | `US-18` | PO 直接指派“点选图片误触发框选”缺陷，批准按 P1 立即修复并补齐流程文档。 | ✅ 已关闭 |
 | 2026-12-20 | **QA 复核（体验修复）** | `US-18` | 第 1 轮独立审查为 `PASS`（[REV-18.md](reviews/REV-18.md)，验收 `3 passed`，2 文件边界/零依赖/无 Schema 变更合规）；全量 `97 passed, 2 failed`，两项失败经暂存改动复跑确认为 `HEAD` 既有问题，与本 Story 无关。 | ✅ 已关闭 |
 | 2026-12-24 | **Gate 4** | `US-18` | `US-18` 已通过独立 QA 审查（[REV-18.md](reviews/REV-18.md): `PASS`，`3 passed`），PO 已确认验收关闭。 | ✅ 已关闭 |
+| 2026-12-24 | **Gate 1（增补 Story）** | `US-19` | PO 已确认 [US-19.md](specs/US-19.md) 并批准按 `/teamwork` 团队流程实施（`L` 原地切锁保留原图 + `S` 晋升并切下一张双快捷流）。 | ✅ 已关闭 |
+| 2026-12-24 | **Gate 4（待 PO）** | `US-19` | `US-19` 第 1 轮独立 QA 审查为 `PASS`（[REV-19.md](reviews/REV-19.md)，`test_compare_dialog.py` 3/3、`test_ui_model.py` 2/2、`test_win_ui.py` 非剪贴板 9/9 全绿；0 Blocker / 0 Major）并已创建本地 commit（未 push），等待 PO 验收关闭与推送。 | ⏸️ 等待 PO 验收 |
 
 ---
 
