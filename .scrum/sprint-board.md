@@ -1,6 +1,6 @@
 # PhotoRecycle Sprint 任务看板（Sprint Board）
 
-> **当前阶段**：Sprint 3（M3 + M4 + US-15）、M5 前聚焦增强（`US-16` / `US-17`）及体验修复 `US-18` 已完成 QA；`US-18` 停在 **Gate 4** 待 PO 验收；随后待规划 **M5（打包与文档，`W5-1`~`W5-2`）**
+> **当前阶段**：Sprint 3（M3 + M4 + US-15）、M5 前聚焦增强（`US-16` / `US-17`）及体验修复 `US-18` 全部 `Done`；待规划 **M5（打包与文档，`W5-1`~`W5-2`）**或排查已知连拍/星级失败测试
 > **参考规划文档**：[WINDOWS_ADAPTATION_PLAN.md](../docs/WINDOWS_ADAPTATION_PLAN.md)（M0–M2 已完成）、[PRODUCT_ROADMAP.md](../docs/PRODUCT_ROADMAP.md)  
 > **流程规范真相源**：[rules.md](rules.md)
 
@@ -101,7 +101,7 @@ US-16 (人眼 + 通用主体合焦) ──▶ US-17 (鸟眼 + 动物眼 ONNX)
 
 | Story ID | 标题 | 优先级 | 负责角色 | 状态 | 返工次数 | Spec | Review | 备注 |
 | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| `US-18` | 修复照片网格点击图片时误触发橡皮筋框选 | P1 | PO Acceptance | `PO Acceptance` | 0 | [US-18.md](specs/US-18.md) | [REV-18.md](reviews/REV-18.md) | 跨平台共用（`photo_grid.py`）；2 文件；无 Gate 2 变更；仅禁用照片网格的框选，保留 Shift/Cmd 多选与键盘选择；QA `PASS`（`3 passed`），待 PO 验收关闭 |
+| `US-18` | 修复照片网格点击图片时误触发橡皮筋框选 | P1 | Done (PO Accepted) | `Done` | 0 | [US-18.md](specs/US-18.md) | [REV-18.md](reviews/REV-18.md) | 跨平台共用（`photo_grid.py`）；2 文件；无 Gate 2 变更；仅禁用照片网格框选，保留 Shift/Cmd 多选与键盘选择；QA `PASS`（`3 passed`），PO 已验收关闭 |
 
 **已知问题（与本 Story 无关，建议另立 Story）**：`tests/test_scanner_db.py::test_scanner_incremental_and_live_threshold_recompute` 与 `tests/test_rating.py::test_scanner_rating_sync_burst_priority_and_keep_protection` 在当前 `HEAD` 稳定失败（暂存 `US-18` 改动后复跑仍失败），涉及连拍聚类/星级优选，需单独排查。
 
@@ -135,7 +135,7 @@ US-16 (人眼 + 通用主体合焦) ──▶ US-17 (鸟眼 + 动物眼 ONNX)
 | 2026-12-20 | **Gate 4（M5 前增补收官）** | `US-16`, `US-17` | `US-16`（[REV-16.md](reviews/REV-16.md): `PASS`）与 `US-17`（[REV-17.md](reviews/REV-17.md): `PASS`）均一次通过独立 QA（聚合回归 `36 passed`），PO 已确认验收关闭。 | ✅ 已关闭 |
 | 2026-12-20 | **Gate 1（体验修复增补）** | `US-18` | PO 直接指派“点选图片误触发框选”缺陷，批准按 P1 立即修复并补齐流程文档。 | ✅ 已关闭 |
 | 2026-12-20 | **QA 复核（体验修复）** | `US-18` | 第 1 轮独立审查为 `PASS`（[REV-18.md](reviews/REV-18.md)，验收 `3 passed`，2 文件边界/零依赖/无 Schema 变更合规）；全量 `97 passed, 2 failed`，两项失败经暂存改动复跑确认为 `HEAD` 既有问题，与本 Story 无关。 | ✅ 已关闭 |
-| 2026-12-20 | **Gate 4（待 PO）** | `US-18` | 等待 PO 人工核验：点击卡片缝隙/空白不出现框选，空点清空选择，`Cmd`/`Ctrl` 空点保留选择。 | ⏳ 待确认 |
+| 2026-12-24 | **Gate 4** | `US-18` | `US-18` 已通过独立 QA 审查（[REV-18.md](reviews/REV-18.md): `PASS`，`3 passed`），PO 已确认验收关闭。 | ✅ 已关闭 |
 
 ---
 
@@ -148,6 +148,6 @@ US-16 (人眼 + 通用主体合焦) ──▶ US-17 (鸟眼 + 动物眼 ONNX)
 - **US-15（强制重分析增补，P1）**：✅ 已完成（`Done`）
 - **US-16（人眼远景 + YuNet 下载 + 通用主体合焦 100% 定位，P1）**：✅ 已完成（`Done`）
 - **US-17（鸟眼 CUB-200 + 动物眼 RTMPose AP-10K 专用 ONNX，P1）**：✅ 已完成（`Done`）
-- **US-18（照片网格点击误触发框选修复，P1）**：🧪 QA `PASS`，待 PO 验收（`PO Acceptance`）
+- **US-18（照片网格点击误触发框选修复，P1）**：✅ 已完成（`Done`）
 - **已知问题（待立项）**：连拍聚类 / 星级优选两项测试在 `HEAD` 稳定失败（`test_scanner_db`、`test_rating` 各 1 项），建议紧随 `US-18` 之后单独立项排查
 - **M5（打包与文档，P2）**：`W5-1`~`W5-2`
