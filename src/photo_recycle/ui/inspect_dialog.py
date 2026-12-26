@@ -29,6 +29,7 @@ from photo_recycle.ui.inspector_panel import (
     FocusCropView,
     HistogramWidget,
     LoupeView,
+    StarRatingWidget,
     _FullResSignals,
     _FullResTask,
 )
@@ -75,6 +76,7 @@ class PhotoInspectDialog(QDialog):
     """Non-modal standalone photo inspection window with configurable multi-pane layouts."""
 
     mark_status_requested = Signal(int, str)          # photo_id, ReviewStatus value
+    rating_change_requested = Signal(int, int)        # photo_id, new_rating (0..5)
     focus_detected = Signal(int, float, float, str)   # photo_id, fx, fy, focus_label
     photo_navigated = Signal(int)                     # photo_id when stepping prev/next inside dialog
     layout_mode_changed = Signal(str)                 # LayoutMode
@@ -201,6 +203,11 @@ class PhotoInspectDialog(QDialog):
 
         self.lbl_status = QLabel("未审阅")
         toolbar.addWidget(self.lbl_status)
+
+        self.star_rating = StarRatingWidget(self)
+        self.star_rating.setToolTip("点击打星（0–5 键同样支持，再点当前星清零）")
+        self.star_rating.rating_changed.connect(self._emit_rating)
+        toolbar.addWidget(self.star_rating)
 
         self.btn_keep = QPushButton("保留 (P)")
         self.btn_keep.setObjectName("KeepBtn")
@@ -407,6 +414,10 @@ class PhotoInspectDialog(QDialog):
             sc = QShortcut(QKeySequence(seq), self)
             sc.setContext(ctx)
             sc.activated.connect(fn)
+        for star in range(6):
+            sc = QShortcut(QKeySequence(str(star)), self)
+            sc.setContext(ctx)
+            sc.activated.connect(lambda r=star: self._emit_rating(r))
 
     def _sync_combo_layout(self, mode: LayoutMode) -> None:
         self.combo_layout.blockSignals(True)
@@ -703,6 +714,8 @@ class PhotoInspectDialog(QDialog):
         self.histogram.set_histogram([])
         self.lbl_title.setText("未选择照片")
         self._apply_status_badge(self.lbl_status, ReviewStatus.UNREVIEWED)
+        self.star_rating.set_rating(0)
+        self.star_rating.set_interactive(False)
         self.lbl_focus_status.setText("100% 焦点特写")
         self.lbl_quality.setText("无可检视的照片。")
         self.lbl_exif.setText("")
@@ -742,6 +755,8 @@ class PhotoInspectDialog(QDialog):
         self.lbl_title.setText(f"[{pos}/{total}]  {rec.filename}  [{rec.format_badge}]")
         self.setWindowTitle(f"独立检视 — {rec.filename} [{pos}/{total}]")
         self._apply_status_badge(self.lbl_status, rec.review_status)
+        self.star_rating.set_rating(rec.rating)
+        self.star_rating.set_interactive(True)
 
         self.btn_prev.setEnabled(self._current_index > 0)
         self.btn_next.setEnabled(self._current_index + 1 < total)
@@ -834,6 +849,8 @@ class PhotoInspectDialog(QDialog):
         fresh = self.db.get_photos_by_ids([photo_id])
         if fresh:
             rec.review_status = fresh[0].review_status
+            rec.rating = fresh[0].rating
+            rec.sidecars = list(fresh[0].sidecars)
         self._load_photo(rec)
         return True
 
@@ -846,6 +863,8 @@ class PhotoInspectDialog(QDialog):
         fresh = self.db.get_photos_by_ids([rec.id])
         if fresh:
             rec.review_status = fresh[0].review_status
+            rec.rating = fresh[0].rating
+            rec.sidecars = list(fresh[0].sidecars)
         self._load_photo(rec)
         self.photo_navigated.emit(rec.id)
         return True
@@ -859,22 +878,29 @@ class PhotoInspectDialog(QDialog):
         fresh = self.db.get_photos_by_ids([rec.id])
         if fresh:
             rec.review_status = fresh[0].review_status
+            rec.rating = fresh[0].rating
+            rec.sidecars = list(fresh[0].sidecars)
         self._load_photo(rec)
         self.photo_navigated.emit(rec.id)
         return True
 
     def refresh_statuses_from_db(self) -> None:
-        """Sync in-memory review_status fields from authoritative DB rows without mutating DB."""
+        """Sync in-memory review_status, rating, and sidecars from authoritative DB rows without mutating DB."""
         if not self.photos:
             return
         fresh_records = self.db.get_photos_by_ids([p.id for p in self.photos])
-        fresh_by_id = {r.id: r.review_status for r in fresh_records}
+        fresh_by_id = {r.id: r for r in fresh_records}
         for p in self.photos:
-            if p.id in fresh_by_id:
-                p.review_status = fresh_by_id[p.id]
+            fresh = fresh_by_id.get(p.id)
+            if fresh is not None:
+                p.review_status = fresh.review_status
+                p.rating = fresh.rating
+                p.sidecars = list(fresh.sidecars)
         cur = self.current_record
         if cur is not None and hasattr(self, "lbl_status"):
             self._apply_status_badge(self.lbl_status, cur.review_status)
+            if hasattr(self, "star_rating"):
+                self.star_rating.set_rating(cur.rating)
             self._update_info_texts(cur)
 
     def _emit_mark(self, status: ReviewStatus) -> None:
@@ -886,6 +912,12 @@ class PhotoInspectDialog(QDialog):
         self._apply_status_badge(self.lbl_status, status)
         self._update_info_texts(cur)
         self.mark_status_requested.emit(cur.id, str(status))
+
+    def _emit_rating(self, rating: int) -> None:
+        cur = self.current_record
+        if cur is None:
+            return
+        self.rating_change_requested.emit(cur.id, max(0, min(5, int(rating))))
 
     def _dispatch_full_res_task(self) -> None:
         if self._shutdown_event.is_set() or self._pending_req is None:

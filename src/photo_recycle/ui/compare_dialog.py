@@ -31,6 +31,7 @@ from photo_recycle.core.decoder import decode_full_resolution
 from photo_recycle.models.types import PhotoRecord, ReviewStatus
 from photo_recycle.storage.database import PhotoDatabase
 from photo_recycle.storage.thumb_cache import ThumbCache
+from photo_recycle.ui.inspector_panel import StarRatingWidget
 from photo_recycle.ui.win_native import apply_dark_title_bar
 
 _PHOTO_ID_ROLE = Qt.ItemDataRole.UserRole + 1
@@ -221,6 +222,7 @@ class PhotoCompareDialog(QDialog):
     """Non-modal dual-pane comparison window supporting locking either side in-place."""
 
     statuses_changed = Signal(list, str)  # list[int] photo_ids, ReviewStatus value
+    rating_change_requested = Signal(int, int)  # photo_id, new_rating (0..5)
 
     def __init__(
         self,
@@ -278,14 +280,17 @@ class PhotoCompareDialog(QDialog):
         self._refresh_all()
 
     def refresh_statuses_from_db(self) -> None:
-        """Sync in-memory review_status fields from authoritative DB rows without mutating DB."""
+        """Sync in-memory review_status, rating, and sidecars from authoritative DB rows without mutating DB."""
         if not self.photos:
             return
         fresh_records = self.db.get_photos_by_ids([p.id for p in self.photos])
-        fresh_by_id = {r.id: r.review_status for r in fresh_records}
+        fresh_by_id = {r.id: r for r in fresh_records}
         for p in self.photos:
-            if p.id in fresh_by_id:
-                p.review_status = fresh_by_id[p.id]
+            fresh = fresh_by_id.get(p.id)
+            if fresh is not None:
+                p.review_status = fresh.review_status
+                p.rating = fresh.rating
+                p.sidecars = list(fresh.sidecars)
         if hasattr(self, "lbl_left_status"):
             self._refresh_headers_and_views(reload_left=False, reload_right=False)
             self._refresh_filmstrip()
@@ -466,11 +471,18 @@ class PhotoCompareDialog(QDialog):
         self.lbl_left_header = QLabel("")
         self.lbl_left_header.setWordWrap(True)
         left_hdr_row.addWidget(self.lbl_left_header, stretch=1)
+        left_meta_col = QVBoxLayout()
+        left_meta_col.setContentsMargins(0, 0, 0, 0)
+        left_meta_col.setSpacing(2)
         self.lbl_left_status = QLabel("")
-        left_hdr_row.addWidget(
-            self.lbl_left_status,
-            alignment=Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight,
+        left_meta_col.addWidget(self.lbl_left_status, alignment=Qt.AlignmentFlag.AlignRight)
+        self.left_star_rating = StarRatingWidget(self)
+        self.left_star_rating.setToolTip("点击为左侧照片打星（再点当前星清零）")
+        self.left_star_rating.rating_changed.connect(
+            lambda r: self.rating_change_requested.emit(self._left_id, r)
         )
+        left_meta_col.addWidget(self.left_star_rating, alignment=Qt.AlignmentFlag.AlignRight)
+        left_hdr_row.addLayout(left_meta_col)
         left_layout.addLayout(left_hdr_row)
 
         self.left_view = _CompareSyncView()
@@ -525,11 +537,18 @@ class PhotoCompareDialog(QDialog):
         self.lbl_right_header = QLabel("")
         self.lbl_right_header.setWordWrap(True)
         right_hdr_row.addWidget(self.lbl_right_header, stretch=1)
+        right_meta_col = QVBoxLayout()
+        right_meta_col.setContentsMargins(0, 0, 0, 0)
+        right_meta_col.setSpacing(2)
         self.lbl_right_status = QLabel("")
-        right_hdr_row.addWidget(
-            self.lbl_right_status,
-            alignment=Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight,
+        right_meta_col.addWidget(self.lbl_right_status, alignment=Qt.AlignmentFlag.AlignRight)
+        self.right_star_rating = StarRatingWidget(self)
+        self.right_star_rating.setToolTip("点击为右侧照片打星（再点当前星清零）")
+        self.right_star_rating.rating_changed.connect(
+            lambda r: self.rating_change_requested.emit(self._right_id, r)
         )
+        right_meta_col.addWidget(self.right_star_rating, alignment=Qt.AlignmentFlag.AlignRight)
+        right_hdr_row.addLayout(right_meta_col)
         right_layout.addLayout(right_hdr_row)
 
         self.right_view = _CompareSyncView()
@@ -735,11 +754,15 @@ class PhotoCompareDialog(QDialog):
         self.lbl_left_header.setStyleSheet(locked_hdr_style if left_locked else active_hdr_style)
         self.lbl_left_header.setText(_fmt_locked(left_rec) if left_locked else _fmt_active(left_rec))
         self._apply_status_badge(self.lbl_left_status, left_rec.review_status)
+        if hasattr(self, "left_star_rating"):
+            self.left_star_rating.set_rating(left_rec.rating)
 
         self.right_card.setStyleSheet(locked_card_style if right_locked else active_card_style)
         self.lbl_right_header.setStyleSheet(locked_hdr_style if right_locked else active_hdr_style)
         self.lbl_right_header.setText(_fmt_locked(right_rec) if right_locked else _fmt_active(right_rec))
         self._apply_status_badge(self.lbl_right_status, right_rec.review_status)
+        if hasattr(self, "right_star_rating"):
+            self.right_star_rating.set_rating(right_rec.rating)
 
         self.btn_left_lock.setChecked(left_locked)
         self.btn_left_lock.setText("★ 已锁定" if left_locked else "锁定此图 (L)")

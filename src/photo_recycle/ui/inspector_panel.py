@@ -6,7 +6,7 @@ import threading
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QObject, QRectF, QRunnable, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QRectF, QRunnable, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPainterPath, QPen, QPixmap, QWheelEvent
 from PySide6.QtWidgets import (
     QFrame,
@@ -375,10 +375,120 @@ class HistogramWidget(QWidget):
         painter.end()
 
 
+class StarRatingWidget(QWidget):
+    """Compact clickable 0..5 star rating editor (re-clicking current star clears to 0)."""
+
+    rating_changed = Signal(int)  # 0..5
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._rating = 0
+        self._hover_rating = 0
+        self._interactive = True
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(1)
+
+        self._star_buttons: list[QPushButton] = []
+        for idx in range(1, 6):
+            btn = QPushButton("☆", self)
+            btn.setFlat(True)
+            btn.setFixedSize(20, 20)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setToolTip(f"设为 {idx} 星（再点当前星清零）")
+            btn.clicked.connect(lambda _checked=False, v=idx: self._on_star_clicked(v))
+            btn.installEventFilter(self)
+            layout.addWidget(btn)
+            self._star_buttons.append(btn)
+
+        self._clear_btn = QPushButton("×", self)
+        self._clear_btn.setFlat(True)
+        self._clear_btn.setFixedSize(18, 20)
+        self._clear_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._clear_btn.setToolTip("清除星级 (0)")
+        self._clear_btn.setStyleSheet(
+            "QPushButton { background: transparent; border: none; color: #8A8A94; "
+            "font-size: 13px; padding: 0; } "
+            "QPushButton:hover { color: #FFFFFF; } "
+            "QPushButton:disabled { color: #4A4A52; }"
+        )
+        self._clear_btn.clicked.connect(self._on_clear_clicked)
+        layout.addWidget(self._clear_btn)
+
+        self._refresh_stars()
+
+    def rating(self) -> int:
+        return self._rating
+
+    def set_rating(self, rating: int) -> None:
+        self._rating = max(0, min(5, int(rating)))
+        self._hover_rating = 0
+        self._refresh_stars()
+
+    def set_interactive(self, enabled: bool) -> None:
+        self._interactive = bool(enabled)
+        if not self._interactive:
+            self._hover_rating = 0
+        for btn in self._star_buttons:
+            btn.setEnabled(self._interactive)
+        self._clear_btn.setEnabled(self._interactive)
+        self._refresh_stars()
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if self._interactive and watched in self._star_buttons:
+            etype = event.type()
+            if etype == QEvent.Type.Enter:
+                self._hover_rating = self._star_buttons.index(watched) + 1  # type: ignore[arg-type]
+                self._refresh_stars()
+            elif etype == QEvent.Type.Leave:
+                self._hover_rating = 0
+                self._refresh_stars()
+        return super().eventFilter(watched, event)
+
+    def _refresh_stars(self) -> None:
+        active_val = self._hover_rating if self._hover_rating > 0 else self._rating
+        for idx, btn in enumerate(self._star_buttons, start=1):
+            is_lit = idx <= active_val
+            btn.setText("★" if is_lit else "☆")
+            if not self._interactive:
+                color = "#5A5A62" if is_lit else "#44444A"
+            elif self._hover_rating > 0 and is_lit:
+                color = "#FFD56B"
+            elif is_lit:
+                color = "#F5C451"
+            else:
+                color = "#666670"
+            btn.setStyleSheet(
+                f"QPushButton {{ background: transparent; border: none; color: {color}; "
+                "font-size: 15px; padding: 0; }}"
+            )
+
+    def _on_star_clicked(self, star_value: int) -> None:
+        if not self._interactive:
+            return
+        new_rating = 0 if self._rating == star_value else star_value
+        self._rating = new_rating
+        self._hover_rating = 0
+        self._refresh_stars()
+        self.rating_changed.emit(new_rating)
+
+    def _on_clear_clicked(self) -> None:
+        if not self._interactive:
+            return
+        self._rating = 0
+        self._hover_rating = 0
+        self._refresh_stars()
+        self.rating_changed.emit(0)
+
+
 class InspectorPanel(QWidget):
     """Right-hand detail inspector with fit preview, dedicated 100% focus box, and compact info tabs."""
 
     mark_status_requested = Signal(int, str)  # photo_id, ReviewStatus value
+    rating_change_requested = Signal(int, int)  # photo_id, new_rating (0..5)
     compare_burst_requested = Signal(int)  # burst_group_id
     compare_selected_requested = Signal()
     compare_list_requested = Signal()
@@ -526,6 +636,21 @@ class InspectorPanel(QWidget):
         actions.addWidget(self.btn_burst_compare)
         layout.addLayout(actions)
 
+        # Compact Star Rating Row
+        rating_row = QHBoxLayout()
+        rating_row.setContentsMargins(2, 0, 2, 0)
+        rating_row.setSpacing(6)
+        lbl_rating = QLabel("星级:")
+        lbl_rating.setStyleSheet("color: #A8A8B2; font-size: 12px;")
+        lbl_rating.setToolTip("点击打星（0–5 键同样支持，再点当前星清零）")
+        rating_row.addWidget(lbl_rating)
+        self.star_rating = StarRatingWidget(self)
+        self.star_rating.setToolTip("点击打星（0–5 键同样支持，再点当前星清零）")
+        self.star_rating.rating_changed.connect(self._emit_rating)
+        rating_row.addWidget(self.star_rating)
+        rating_row.addStretch(1)
+        layout.addLayout(rating_row)
+
         # Compact Collapsible Info Dock (Histogram + Quality | EXIF + File Links)
         self.info_tabs = QTabWidget()
         self.info_tabs.setObjectName("InspectorTabs")
@@ -616,6 +741,8 @@ class InspectorPanel(QWidget):
         self.btn_keep.setEnabled(False)
         self.btn_reject.setEnabled(False)
         self.btn_unreview.setEnabled(False)
+        self.star_rating.set_rating(0)
+        self.star_rating.set_interactive(False)
         self._update_compare_button()
         self.btn_reset_focus.setEnabled(False)
         for btn in (self.btn_zoom_50, self.btn_zoom_100, self.btn_zoom_200):
@@ -654,6 +781,8 @@ class InspectorPanel(QWidget):
         self.btn_keep.setEnabled(True)
         self.btn_reject.setEnabled(True)
         self.btn_unreview.setEnabled(True)
+        self.star_rating.set_rating(rec.rating)
+        self.star_rating.set_interactive(True)
         self._update_compare_button()
         self.btn_reset_focus.setEnabled(True)
         for btn in (self.btn_zoom_50, self.btn_zoom_100, self.btn_zoom_200):
@@ -830,6 +959,10 @@ class InspectorPanel(QWidget):
     def _emit_mark(self, status: ReviewStatus) -> None:
         if self._current_record is not None:
             self.mark_status_requested.emit(self._current_record.id, str(status))
+
+    def _emit_rating(self, rating: int) -> None:
+        if self._current_record is not None:
+            self.rating_change_requested.emit(self._current_record.id, max(0, min(5, int(rating))))
 
     def set_selection_count(self, count: int) -> None:
         self._selected_count = max(0, int(count))

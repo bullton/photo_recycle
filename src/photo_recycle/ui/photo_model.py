@@ -165,6 +165,24 @@ class PhotoListModel(QAbstractListModel):
                 idx = self.index(row, 0)
                 self.dataChanged.emit(idx, idx, [PhotoRecordRole])
 
+    def update_record_rating(
+        self,
+        photo_ids: list[int],
+        rating: int,
+        *,
+        sidecars_by_id: dict[int, list[str]] | None = None,
+    ) -> None:
+        clamped = max(0, min(5, int(rating)))
+        for pid in photo_ids:
+            row = self._id_to_row.get(pid)
+            if row is not None and 0 <= row < len(self._records):
+                rec = self._records[row]
+                rec.rating = clamped
+                if sidecars_by_id is not None and pid in sidecars_by_id:
+                    rec.sidecars = list(sidecars_by_id[pid])
+                idx = self.index(row, 0)
+                self.dataChanged.emit(idx, idx, [PhotoRecordRole])
+
     def update_record_focus(self, photo_id: int, focus_x: float, focus_y: float, focus_label: str) -> None:
         row = self._id_to_row.get(photo_id)
         if row is not None and 0 <= row < len(self._records):

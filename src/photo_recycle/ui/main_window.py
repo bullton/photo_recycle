@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import threading
 from pathlib import Path
@@ -35,8 +36,10 @@ from photo_recycle.core.ai.animal_eye import download_animal_eye_model, download
 from photo_recycle.core.ai.onnx_face import download_yunet_model
 from photo_recycle.core.formats import detect_volume_info
 from photo_recycle.core.quality import evaluate_defects
+from photo_recycle.core.rating_writer import write_star_rating
 from photo_recycle.core.scanner import PhotoScanner, ScanProgress
 from photo_recycle.core.vision_ai import is_vision_available
+from photo_recycle.core.win_fs import normalize_path_key, to_fs_path
 from photo_recycle.core.yolo_detector import download_yolo_model
 from photo_recycle.models.types import FilterCriteria, PhotoRecord, ReviewStatus
 from photo_recycle.storage.database import PhotoDatabase
@@ -303,6 +306,7 @@ class MainWindow(QMainWindow):
         # Right-hand Inspector
         self.inspector = InspectorPanel(self.thumb_cache, self)
         self.inspector.mark_status_requested.connect(self._on_inspector_mark)
+        self.inspector.rating_change_requested.connect(self._on_inspector_rating)
         self.inspector.compare_burst_requested.connect(self._on_open_burst_compare)
         self.inspector.compare_selected_requested.connect(self.open_photo_compare)
         self.inspector.compare_list_requested.connect(self._open_current_burst_compare)
@@ -325,7 +329,7 @@ class MainWindow(QMainWindow):
         sb.addPermanentWidget(self.chk_auto_advance)
         clean_key = f"{primary_modifier_name()}+Backspace"
         sb.showMessage(
-            f"快捷键: ←/→ 切换  |  X 待删  |  P 保留  |  U 重置  |  Space 100%/200%细节  |  C 对比/PK  |  {clean_key} 清理"
+            f"快捷键: ←/→ 切换  |  X 待删  |  P 保留  |  U 重置  |  0–5 星级  |  Space 100%/200%细节  |  C 对比/PK  |  {clean_key} 清理"
         )
 
     def _bind_shortcuts(self) -> None:
@@ -340,6 +344,10 @@ class MainWindow(QMainWindow):
             sc = QShortcut(QKeySequence(key_seq), self.splitter)
             sc.setContext(ctx)
             sc.activated.connect(fn)
+        for star in range(6):
+            sc = QShortcut(QKeySequence(str(star)), self.splitter)
+            sc.setContext(ctx)
+            sc.activated.connect(lambda r=star: self._on_set_rating_ui(self._selected_photo_ids(), r))
 
         sc_clean = QShortcut(QKeySequence("Ctrl+Backspace"), self)
         sc_clean.activated.connect(self._on_open_cleanup_dialog)
@@ -1129,6 +1137,18 @@ class MainWindow(QMainWindow):
         act_keep.triggered.connect(lambda: self._mark_selected(ReviewStatus.KEEP))
         act_rej.triggered.connect(lambda: self._mark_selected(ReviewStatus.REJECT))
         act_rst.triggered.connect(lambda: self._mark_selected(ReviewStatus.UNREVIEWED))
+        rating_menu = menu.addMenu("设置星级")
+        for star in range(5, 0, -1):
+            label = f"{'★' * star}{'☆' * (5 - star)} ({star}星)"
+            act_star = rating_menu.addAction(label)
+            act_star.triggered.connect(
+                lambda _checked=False, target_ids=list(ids), r=star: self._on_set_rating_ui(target_ids, r)
+            )
+        rating_menu.addSeparator()
+        act_clear_star = rating_menu.addAction("清除星级 (0)")
+        act_clear_star.triggered.connect(
+            lambda _checked=False, target_ids=list(ids): self._on_set_rating_ui(target_ids, 0)
+        )
         target_rec: PhotoRecord | None = None
         if clicked_idx.isValid():
             target_rec = self.model.record_at(clicked_idx.row())
@@ -1236,6 +1256,140 @@ class MainWindow(QMainWindow):
         pos, total = self._current_position()
         self.inspector.show_photo(self._current_record(), position=pos, total=total)
 
+    def _on_inspector_rating(self, photo_id: int, rating: int) -> None:
+        selected = self._selected_photo_ids()
+        target_ids = selected if (photo_id in selected and len(selected) > 1) else [photo_id]
+        self._on_set_rating_ui(target_ids, rating)
+
+    def set_photos_rating(self, photo_ids: list[int], rating: int) -> tuple[int, list[str]]:
+        """
+        Persist 0..5 star rating to disk (via write_star_rating) and SQLite/model/UI/portable index.
+        Returns (succeeded_count, error_messages). Does not update DB for photos whose disk write failed.
+        """
+        clamped = max(0, min(5, int(rating)))
+        unique_ids: list[int] = []
+        seen: set[int] = set()
+        for pid in photo_ids:
+            pid_int = int(pid)
+            if pid_int not in seen:
+                seen.add(pid_int)
+                unique_ids.append(pid_int)
+        if not unique_ids:
+            return 0, []
+
+        records = self.db.get_photos_by_ids(unique_ids)
+        rec_by_id = {r.id: r for r in records}
+        succeeded_ids: list[int] = []
+        model_update_ids: list[int] = []
+        model_update_seen: set[int] = set()
+        sidecars_by_id: dict[int, list[str]] = {}
+        errors: list[str] = []
+
+        for pid in unique_ids:
+            rec = rec_by_id.get(pid)
+            if rec is None:
+                continue
+            try:
+                res = write_star_rating(
+                    Path(rec.path),
+                    clamped,
+                    sidecars=rec.sidecars,
+                    paired_path=rec.paired_path,
+                )
+            except Exception as exc:
+                errors.append(f"{rec.filename}: {exc}")
+                continue
+
+            new_sidecars: list[str] | None = None
+            if res.created_sidecars:
+                merged = list(rec.sidecars)
+                existing_set = set(merged)
+                for sc_path in res.created_sidecars:
+                    if sc_path not in existing_set:
+                        existing_set.add(sc_path)
+                        merged.append(sc_path)
+                new_sidecars = merged
+                sidecars_by_id[rec.id] = merged
+
+            self.db.update_photo_rating_metadata(
+                rec.id,
+                clamped,
+                sidecars=new_sidecars,
+                file_size=res.new_file_size,
+                mtime_ns=res.new_mtime_ns,
+            )
+            succeeded_ids.append(rec.id)
+            if rec.id not in model_update_seen:
+                model_update_seen.add(rec.id)
+                model_update_ids.append(rec.id)
+
+            # Sync paired JPG DB metadata & model when write_star_rating updated the paired file on disk.
+            if rec.paired_path and rec.pair_key:
+                paired_key = normalize_path_key(rec.paired_path)
+                modified_keys = {normalize_path_key(p) for p in res.modified_files}
+                if paired_key in modified_keys:
+                    paired_recs = self.db.get_paired_photos([rec.pair_key], root_id=rec.root_id)
+                    for peer in paired_recs:
+                        if peer.id == rec.id or normalize_path_key(peer.path) != paired_key:
+                            continue
+                        peer_size: int | None = None
+                        peer_mtime: int | None = None
+                        try:
+                            st = os.stat(to_fs_path(Path(peer.path)))
+                            peer_size = st.st_size
+                            peer_mtime = st.st_mtime_ns
+                        except OSError:
+                            pass
+                        self.db.update_photo_rating_metadata(
+                            peer.id,
+                            clamped,
+                            file_size=peer_size,
+                            mtime_ns=peer_mtime,
+                        )
+                        if peer.id not in model_update_seen:
+                            model_update_seen.add(peer.id)
+                            model_update_ids.append(peer.id)
+
+        if model_update_ids:
+            self.model.update_record_rating(
+                model_update_ids,
+                clamped,
+                sidecars_by_id=sidecars_by_id or None,
+            )
+        if succeeded_ids:
+            self._schedule_portable_sync()
+        if model_update_ids or errors:
+            cur = self._current_record()
+            if cur is not None:
+                if cur.id in model_update_seen:
+                    pos, total = self._current_position()
+                    self.inspector.show_photo(cur, position=pos, total=total)
+                elif errors:
+                    self.inspector.star_rating.set_rating(cur.rating)
+            if self._inspect_dialog is not None:
+                self._inspect_dialog.refresh_statuses_from_db()
+            if self._compare_dialog is not None:
+                self._compare_dialog.refresh_statuses_from_db()
+
+        return len(succeeded_ids), errors
+
+    def _on_set_rating_ui(self, photo_ids: list[int], rating: int) -> None:
+        if not photo_ids:
+            return
+        clamped = max(0, min(5, int(rating)))
+        ok_count, errors = self.set_photos_rating(photo_ids, clamped)
+        sb = self.statusBar()
+        if ok_count > 0 and sb is not None:
+            if clamped == 0:
+                sb.showMessage(f"已清除 {ok_count} 张照片的星级", 3000)
+            else:
+                sb.showMessage(f"已将 {ok_count} 张照片设为 {clamped} 星", 3000)
+        if errors:
+            preview = "\n".join(errors[:8])
+            if len(errors) > 8:
+                preview += f"\n…等共 {len(errors)} 张失败"
+            QMessageBox.warning(self, "星级写入失败", f"部分照片星级未能写入磁盘（已保留原星级）：\n\n{preview}")
+
     def _on_inspector_focus_detected(
         self,
         photo_id: int,
@@ -1332,6 +1486,7 @@ class MainWindow(QMainWindow):
             parent=self,
         )
         dlg.statuses_changed.connect(self._on_compare_statuses_changed)
+        dlg.rating_change_requested.connect(lambda pid, r: self._on_set_rating_ui([pid], r))
         dlg.finished.connect(self._on_compare_dialog_closed)
         self._compare_dialog = dlg
         dlg.show()
@@ -1353,6 +1508,7 @@ class MainWindow(QMainWindow):
             self._inspect_dialog = None
         dlg = PhotoCompareDialog(self.db, self.thumb_cache, records, parent=self)
         dlg.statuses_changed.connect(self._on_compare_statuses_changed)
+        dlg.rating_change_requested.connect(lambda pid, r: self._on_set_rating_ui([pid], r))
         dlg.finished.connect(self._on_compare_dialog_closed)
         self._compare_dialog = dlg
         dlg.show()
@@ -1428,6 +1584,7 @@ class MainWindow(QMainWindow):
             parent=self,
         )
         dlg.mark_status_requested.connect(self._on_inspect_dialog_mark)
+        dlg.rating_change_requested.connect(lambda pid, r: self._on_set_rating_ui([pid], r))
         dlg.focus_detected.connect(self._on_inspector_focus_detected)
         dlg.photo_navigated.connect(self._on_inspect_dialog_navigated)
         dlg.layout_mode_changed.connect(self._on_inspect_layout_changed)
@@ -1499,6 +1656,7 @@ class MainWindow(QMainWindow):
             parent=self,
         )
         dlg.statuses_changed.connect(self._on_compare_statuses_changed)
+        dlg.rating_change_requested.connect(lambda pid, r: self._on_set_rating_ui([pid], r))
         dlg.finished.connect(self._on_compare_dialog_closed)
         self._compare_dialog = dlg
         dlg.show()
