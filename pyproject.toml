@@ -1,6 +1,6 @@
 [project]
 name = "photo-recycle"
-version = "0.1.0"
+version = "0.2.0"
 description = "High-speed Python + PySide6 desktop photo culler for multi-TB local & SMB libraries with RAW/XMP support"
 readme = "README.md"
 requires-python = ">=3.12,<3.14"

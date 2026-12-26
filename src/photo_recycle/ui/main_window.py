@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from photo_recycle import __version__
 from photo_recycle.config import (
     ANIMAL_EYE_MODEL_FILENAME,
     BIRD_EYE_MODEL_FILENAME,
@@ -236,7 +237,7 @@ class MainWindow(QMainWindow):
         self._dark_title_bar_applied: bool = False
         self._closing: bool = False
 
-        self.setWindowTitle("PhotoRecycle — 海量垃圾照片智能挑选与安全清理")
+        self.setWindowTitle(f"PhotoRecycle v{__version__} — 海量垃圾照片智能挑选与安全清理")
         self.resize(1420, 880)
         self.setAcceptDrops(True)
 

@@ -8,12 +8,17 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
+from photo_recycle import __app_name__, __version__
 from photo_recycle.config import get_app_dir
 from photo_recycle.ui.main_window import MainWindow
 from photo_recycle.ui.theme import DARK_STYLESHEET, build_dark_palette
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if "--version" in args or "-V" in args:
+        print(f"{__app_name__} {__version__}")
+        return 0
     if sys.platform == "win32":
         try:
             import ctypes
@@ -24,8 +29,9 @@ def main() -> int:
         QApplication.setHighDpiScaleFactorRoundingPolicy(
             Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
         )
-    app = QApplication(sys.argv)
-    app.setApplicationName("PhotoRecycle")
+    app = QApplication([sys.argv[0], *args])
+    app.setApplicationName(__app_name__)
+    app.setApplicationVersion(__version__)
     if sys.platform != "darwin":
         app.setStyle("Fusion")
         app.setPalette(build_dark_palette())

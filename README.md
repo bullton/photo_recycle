@@ -3,23 +3,31 @@
 </p>
 <h1 align="center">PhotoRecycle</h1>
 <p align="center"><strong>AI 眼部对焦看细节，双图锁定挑连拍，联动安全清废片。</strong></p>
-<p align="center"><strong>macOS &amp; Windows</strong>　·　Python 3.12 + PySide6　·　本地硬盘 &amp; SMB / NAS 数 TB 图库</p>
+<p align="center"><strong>v0.2.0</strong>　·　<strong>macOS &amp; Windows</strong>　·　Python 3.12 + PySide6　·　本地硬盘 &amp; SMB / NAS 数 TB 图库</p>
 <p align="center">
   <a href="#第一次使用"><strong>快速开始</strong></a>
   　·　<a href="#从一组连拍中挑出清晰的一张">连拍双图选片</a>
   　·　<a href="#多引擎-ai-对焦与画质识别">AI 对焦引擎</a>
   　·　<a href="#常见设置与进阶用法">常见问题与快捷键</a>
+  　·　<a href="CHANGELOG.md">更新日志</a>
   　·　<a href="docs/PRODUCT_ROADMAP.md">产品路线图</a>
 </p>
 
 ![PhotoRecycle 主界面：左侧懒加载目录树与三态星标、中间虚拟化评分网格、右侧 100% 鸟眼 AI 焦点细节框与直方图](docs/screenshots/main-window.png)
 
+## v0.2.0 更新
+
+- **双击照片弹出独立检视窗口**　双击网格中的任意照片即可弹出独立非模态大窗，将 **100% 焦点放大框、全图导览窗、质量与直方图、EXIF 与文件信息** 分区宽敞展示。内置 **4 种布局**（默认「焦点优先 100% 最大化」、导览与 100% 等大并排、上下全景、纯净核焦），全部相邻窗格均可拖拽分割线自由调整大小并按布局记忆比例，切换布局零重解码、不丢失缩放倍率与焦点位置。
+- **跨主流软件兼容的星级编辑（0–5 星）**　右侧检查器、独立检视窗与双图对比窗（左右两侧）均支持**鼠标直接点选星星**（再点当前星清零），主窗口与独立检视窗同时支持 <kbd>0</kbd>–<kbd>5</kbd> 快捷键与右键批量打星。RAW 与非 JPEG 文件严格写入标准 **Adobe XMP 旁车（`<stem>.xmp`）** 绝不改动原片并保留既有调色参数；JPEG 采用**无损二进制 APP1 XMP 段写入**（零重压缩、同时含 `xmp:Rating` 与 `MicrosoftPhoto:Rating`），可被 **Lightroom Classic、Adobe Bridge / ACR、Capture One、DxO PhotoLab、Photo Mechanic、Windows 资源管理器、Apple 照片** 直接识别。
+- **双图锁定「打擂台」挑连拍**　不选或单选照片直接按 <kbd>C</kbd> 按当前排序载入全部列表；支持左右任意一侧原地锁定（<kbd>L</kbd>），「下一张」单调前进不回退、到末尾不循环，切锁时自动将未保留的旧锁定图标为待删，加载严格保持既有绿/红标记徽章，左右保留键统一为 <kbd>1</kbd> / <kbd>2</kbd>。
+- **版本控制与 CLI 支持**　统一语义化版本号管理（`v0.2.0`），支持 `uv run --python 3.12 photo-recycle --version` 查看版本，详见 [CHANGELOG.md](CHANGELOG.md)。
+
 ## 核心特性
 
-- **双图锁定「打擂台」挑连拍**　不选或单选照片直接按 <kbd>C</kbd> 即按当前排序载入双图对比；支持左右任意一侧原地锁定（<kbd>L</kbd>），「下一张」单调前进不回退、到末尾不循环，切锁时自动将未保留的旧锁定图标为待删，并严格保持加载前的既有标记状态。
-- **人眼 / 鸟眼 / 动物眼 AI 自动 100% 居中**　右侧双预览区上方显示青色焦点框，下方自动定位到 100% 焦点特写（支持 `50%` / `100%` / `200%` 与「回焦点」）。融合 macOS Apple Vision 与跨平台 ONNX（YuNet 人脸人眼、CUB-200 鸟眼、RTMPose AP-10K 动物眼、YOLOv8n 80 类主体）+ 拉普拉斯锐度精定位。
+- **双图锁定与独立检视协同挑片**　单张双击弹出超大 100% 独立检视窗（4 种自由缩放布局），连拍按 <kbd>C</kbd> 进入双图任意侧锁定 PK 对比，全程与主界面实时双向同步标记与星级。
+- **人眼 / 鸟眼 / 动物眼 AI 自动 100% 居中**　右侧双预览区与独立检视窗均带青色焦点框并自动居中 100% 焦点特写（支持 `50%` / `100%` / `200%` 与「回焦点」）。融合 macOS Apple Vision 与跨平台 ONNX（YuNet 人脸人眼、CUB-200 鸟眼、RTMPose AP-10K 动物眼、YOLOv8n 80 类主体）+ 拉普拉斯锐度精定位。
 - **跨平台原生体验与 GPU 加速**　Windows 上启用 DWM 原生暗色标题栏、Fusion 深色调色板、96 DPI 像素级防溢出徽章、长路径（`\\?\`）与文件锁退避重试、右键在资源管理器/访达中显示及拖放文件夹打开；ONNX Runtime 自动按 `CUDA → DirectML → CoreML → CPU` 路由加速。
-- **极速 RAW 解码与跨电脑免重扫便携索引**　原生支持 18 种相机 RAW 及 HEIC / AVIF / JPG；分析结果（仅相对路径与画质、焦点、星级、保留/待删标记，**不含缩略图与绝对路径**）自动同步至照片根目录 `_PhotoRecycle_Data/index.json.gz`，Mac ↔ Windows 换机秒级恢复记录。
+- **极速 RAW 解码、标准星级写入与跨电脑便携索引**　原生支持 18 种相机 RAW 及 HEIC / AVIF / JPG；星级实时落盘至标准 XMP 旁车或无损 JPEG XMP；纯分析元数据自动同步至照片根目录 `_PhotoRecycle_Data/index.json.gz`，Mac ↔ Windows 换机秒级恢复记录。
 - **SMB / NAS 友好与安全两阶段清理**　自动识别网络共享卷与可移动存储（SD 卡/U 盘禁用系统回收站避免误删），提供同卷隔离区 `_PhotoRecycle_Trash`（瞬间原子移动、随时一键恢复或彻底清空）；删除 RAW 严格联动同名 `.xmp` 与可选 `RAW + JPG` 配对。
 
 ## 第一次使用
@@ -139,12 +147,24 @@ PhotoRecycle 采用 4 级级联焦点识别与多维度画质评分（分块 Top
 | 快捷键 | 功能 |
 | :--- | :--- |
 | <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | 切换照片（按住 <kbd>Shift</kbd> 连续多选） |
+| 双击照片卡片 | 弹出**独立多布局检视窗口**（支持 4 种布局与各窗格自由拖拽调大小） |
 | <kbd>Shift</kbd> + 单击 / <kbd>⌘</kbd>(<kbd>Ctrl</kbd>) + 单击 | 照片网格或文件夹树多选 |
 | <kbd>⌘</kbd>(<kbd>Ctrl</kbd>) + <kbd>A</kbd> | 全选当前列表照片 |
+| <kbd>0</kbd>–<kbd>5</kbd> / 界面点选星星 | 设置 1–5 星或清除星级（支持批量；自动写入标准 XMP / 无损 JPEG XMP） |
 | <kbd>P</kbd> / <kbd>X</kbd> / <kbd>U</kbd> | 标为保留 / 标为待删 / 重置为未审阅（支持批量） |
 | <kbd>Space</kbd> | 右侧细节框切换 `100%` / `200%` |
 | <kbd>C</kbd> | 打开双图锁定对比（0 选 / 单选载入当前排序列表；多选 `≥ 2` 张仅对比选中集） |
 | <kbd>⌘</kbd> + <kbd>Backspace</kbd> / <kbd>Ctrl</kbd> + <kbd>Backspace</kbd> | 打开二次确认清理窗口 |
+
+#### 独立检视窗口（双击照片弹出）
+
+| 快捷键 | 功能 |
+| :--- | :--- |
+| <kbd>←</kbd> / <kbd>→</kbd> | 切换上一张 / 下一张照片（同步主窗口选中项） |
+| <kbd>0</kbd>–<kbd>5</kbd> / 顶栏点选星星 | 设置或清除当前照片星级 |
+| <kbd>P</kbd> / <kbd>X</kbd> / <kbd>U</kbd> | 标为保留 / 标为待删 / 重置为未审阅 |
+| <kbd>Space</kbd> | 切换 `100%` / `200%` 焦点细节倍率 |
+| <kbd>Esc</kbd> | 关闭独立检视窗口（记住当前布局与自定义窗格比例） |
 
 #### 双图锁定对比窗口
 
@@ -166,4 +186,4 @@ PhotoRecycle 采用 4 级级联焦点识别与多维度画质评分（分块 Top
 uv run --python 3.12 pytest -v
 ```
 
-[产品路线图](docs/PRODUCT_ROADMAP.md)　·　[Windows 适配规划](docs/WINDOWS_ADAPTATION_PLAN.md)　·　[macOS / Windows 架构界限](.scrum/platform-boundary.md)
+[更新日志](CHANGELOG.md)　·　[产品路线图](docs/PRODUCT_ROADMAP.md)　·　[Windows 适配规划](docs/WINDOWS_ADAPTATION_PLAN.md)　·　[macOS / Windows 架构界限](.scrum/platform-boundary.md)

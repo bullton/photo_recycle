@@ -1,6 +1,6 @@
 # PhotoRecycle Sprint 任务看板（Sprint Board）
 
-> **当前阶段**：`US-20`、`US-21`、`US-22`（独立多布局检视窗 + 跨主流软件星级编辑全界面落地）均已通过独立 QA 并本地 `auto-committed`，**停在里程碑级 Gate 4 等待 PO 实机验收与推送**
+> **当前阶段**：`v0.2.0` 发布就绪（`US-01`~`US-22` 全部 `Done`）；待规划 **M5（PyInstaller 打包，`W5-1`）**或排查已知连拍/星级历史测试
 > **参考规划文档**：[WINDOWS_ADAPTATION_PLAN.md](../docs/WINDOWS_ADAPTATION_PLAN.md)（M0–M2 已完成）、[PRODUCT_ROADMAP.md](../docs/PRODUCT_ROADMAP.md)  
 > **流程规范真相源**：[rules.md](rules.md)
 
@@ -112,9 +112,9 @@ US-16 (人眼 + 通用主体合焦) ──▶ US-17 (鸟眼 + 动物眼 ONNX)
 | Story ID | 标题 | 优先级 | 负责角色 | 状态 | 返工次数 | Spec | Review | 备注 |
 | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
 | `US-19` | 双图锁定对比（单调进度、切锁自动标删与当前排序列表直达选图） | P1 | Done (PO Accepted) | `Done` | 2 | [US-19.md](specs/US-19.md) | [REV-19.md](reviews/REV-19.md) | 跨平台共用（Layer 1）；5 文件；第 3 轮 QA `PASS`（`8 passed`），含加载状态保持与 `[键1]`/`[键2]` 统一，PO 已验收关闭 |
-| `US-20` | 双击照片弹出独立检视窗口（超大 100% 焦点框、多布局切换与各窗格自由调大小） | P1 | PO (auto-committed) | `PO Acceptance` | 1 | [US-20.md](specs/US-20.md) | [REV-20.md](reviews/REV-20.md) | 跨平台共用（Layer 1）；4 文件；第 2 轮 QA `PASS`（`14 passed`），已本地 `auto-committed` 待 Gate 4 |
-| `US-21` | 实现跨主流软件兼容的星级元数据写入引擎 `core/rating_writer.py`（XMP 旁车 + JPEG 无损内嵌 XMP） | P1 | PO (auto-committed) | `PO Acceptance` | 1 | [US-21.md](specs/US-21.md) | [REV-21.md](reviews/REV-21.md) | 跨平台共用（Layer 1/2）；3 文件；第 2 轮 QA `PASS`（`29 passed`），已本地 `auto-committed` 待 Gate 4 |
-| `US-22` | UI 接入星级编辑（检查器/独立检视窗/双图对比窗鼠标点选 + 0–5 快捷键 + 右键批量打星） | P1 | PO (auto-committed) | `PO Acceptance` | 1 | [US-22.md](specs/US-22.md) | [REV-22.md](reviews/REV-22.md) | 跨平台共用（Layer 1）；6 文件；第 2 轮 QA `PASS`（`29 passed` + 关联回归 `5 passed`），已本地 `auto-committed` 待 Gate 4 |
+| `US-20` | 双击照片弹出独立检视窗口（超大 100% 焦点框、多布局切换与各窗格自由调大小） | P1 | Done (PO Accepted) | `Done` | 1 | [US-20.md](specs/US-20.md) | [REV-20.md](reviews/REV-20.md) | 跨平台共用（Layer 1）；4 文件；第 2 轮 QA `PASS`（`14 passed`），PO 已验收关闭 |
+| `US-21` | 实现跨主流软件兼容的星级元数据写入引擎 `core/rating_writer.py`（XMP 旁车 + JPEG 无损内嵌 XMP） | P1 | Done (PO Accepted) | `Done` | 1 | [US-21.md](specs/US-21.md) | [REV-21.md](reviews/REV-21.md) | 跨平台共用（Layer 1/2）；3 文件；第 2 轮 QA `PASS`（`29 passed`），PO 已验收关闭 |
+| `US-22` | UI 接入星级编辑（检查器/独立检视窗/双图对比窗鼠标点选 + 0–5 快捷键 + 右键批量打星） | P1 | Done (PO Accepted) | `Done` | 1 | [US-22.md](specs/US-22.md) | [REV-22.md](reviews/REV-22.md) | 跨平台共用（Layer 1）；6 文件；第 2 轮 QA `PASS`（`34 passed`）+ QSS 零警告修复，PO 已验收关闭 |
 
 ---
 
@@ -152,7 +152,7 @@ US-16 (人眼 + 通用主体合焦) ──▶ US-17 (鸟眼 + 动物眼 ONNX)
 | 2026-12-26 | **Gate 1（增补 Story）** | `US-20` | PO 增补「各布局子窗口均可自由调整大小」需求并推进实施；已更新 [US-20.md](specs/US-20.md) 纳入全窗格嵌套 `QSplitter` 自由缩放、按布局记忆与重置比例。 | ✅ 已关闭 |
 | 2026-12-26 | **Gate 4（待 PO）** | `US-20` | `US-20` 第 2 轮独立 QA 审查为 `PASS`（[REV-20.md](reviews/REV-20.md)，D-1/D-2 全部闭环，验收 `11 passed` / 含多选回归 `14 passed`，0 Blocker / 0 Major）并已创建本地 commit（未 push），等待 PO 实机验收关闭与推送。 | ⏸️ 等待 PO 验收 |
 | 2026-12-26 | **Gate 1（增补 Story）** | `US-21`, `US-22` | PO 确认并要求除数字键外全部看图界面均支持鼠标点选星级；已更新 [US-22.md](specs/US-22.md) 覆盖检查器/独立检视窗/双图对比窗点选与右键菜单，批准串行自动执行 `US-21 → US-22`。 | ✅ 已关闭 |
-| 2026-12-26 | **Gate 4（里程碑待 PO）** | `US-20`, `US-21`, `US-22` | 独立多布局检视窗（`US-20`）与主流软件兼容星级编辑（`US-21` + `US-22`）全部通过独立 QA 审查（[REV-20.md](reviews/REV-20.md)~[REV-22.md](reviews/REV-22.md) 均为 `PASS`，0 Blocker / 0 Major）并分别创建本地 commit（未 push），停在 Gate 4 等待 PO 实机验收与推送。 | ⏸️ 等待 PO 验收 |
+| 2026-12-26 | **Gate 4（里程碑验收）** | `US-20`, `US-21`, `US-22` | 独立多布局检视窗（`US-20`）与主流软件兼容星级编辑（`US-21` + `US-22`，含 QSS 零警告修复）全部通过独立 QA 审查（[REV-20.md](reviews/REV-20.md)~[REV-22.md](reviews/REV-22.md) 均为 `PASS`），PO 已验收关闭并随 `v0.2.0` 发布推送。 | ✅ 已关闭 |
 
 ---
 
@@ -167,5 +167,7 @@ US-16 (人眼 + 通用主体合焦) ──▶ US-17 (鸟眼 + 动物眼 ONNX)
 - **US-17（鸟眼 CUB-200 + 动物眼 RTMPose AP-10K 专用 ONNX，P1）**：✅ 已完成（`Done`）
 - **US-18（照片网格点击误触发框选修复，P1）**：✅ 已完成（`Done`）
 - **US-19（双图锁定连拍选图体验增强，P1）**：✅ 已完成（`Done`）
+- **US-20（双击照片独立多布局自由缩放检视窗，P1）**：✅ 已完成（`Done`）
+- **US-21 + US-22（跨主流软件 XMP/JPEG 无损星级编辑与全界面打星，P1）**：✅ 已完成（`Done`）
 - **已知问题（待立项）**：连拍聚类 / 星级优选两项测试在 `HEAD` 稳定失败（`test_scanner_db`、`test_rating` 各 1 项），建议紧随 `US-18` 之后单独立项排查
 - **M5（打包与文档，P2）**：`W5-1`~`W5-2`
