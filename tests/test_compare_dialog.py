@@ -133,6 +133,8 @@ def test_compare_dialog_monotonic_progress_no_loop_and_auto_reject_on_lock_switc
 
     # Initial state: left=p0 (locked), right=p1, progress_idx=1
     assert dlg.locked_side == "left"
+    assert dlg.btn_left_keep.text() == "保留 [键1]"
+    assert dlg.btn_right_keep.text() == "保留 [键2]"
     assert dlg.left_id == p0
     assert dlg.right_id == p1
     assert dlg.progress_index == 1
@@ -160,6 +162,8 @@ def test_compare_dialog_monotonic_progress_no_loop_and_auto_reject_on_lock_switc
     # Switch lock to right (p3): unkept previous locked photo (p0) auto-marks REJECT
     qtbot.mouseClick(dlg.btn_right_lock, Qt.MouseButton.LeftButton)
     assert dlg.locked_side == "right"
+    assert dlg.btn_left_keep.text() == "保留 [键1]"
+    assert dlg.btn_right_keep.text() == "保留 [键2]"
     assert dlg.right_id == p3
     assert dlg.left_id == p0
     assert dlg.btn_right_lock.isChecked() is True

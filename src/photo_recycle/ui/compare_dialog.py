@@ -487,8 +487,9 @@ class PhotoCompareDialog(QDialog):
         self.btn_left_lock.clicked.connect(lambda: self.lock_side("left"))
         left_foot.addWidget(self.btn_left_lock)
 
-        self.btn_left_keep = QPushButton("保留 (1)")
+        self.btn_left_keep = QPushButton("保留 [键1]")
         self.btn_left_keep.setObjectName("KeepBtn")
+        self.btn_left_keep.setToolTip("将左侧照片标记为保留（快捷键 1）")
         self.btn_left_keep.clicked.connect(lambda: self._mark_one(self._left_id, ReviewStatus.KEEP))
         left_foot.addWidget(self.btn_left_keep)
 
@@ -545,8 +546,9 @@ class PhotoCompareDialog(QDialog):
         self.btn_right_lock.clicked.connect(lambda: self.lock_side("right"))
         right_foot.addWidget(self.btn_right_lock)
 
-        self.btn_right_keep = QPushButton("保留 (P)")
+        self.btn_right_keep = QPushButton("保留 [键2]")
         self.btn_right_keep.setObjectName("KeepBtn")
+        self.btn_right_keep.setToolTip("将右侧照片标记为保留（快捷键 2）")
         self.btn_right_keep.clicked.connect(lambda: self._mark_one(self._right_id, ReviewStatus.KEEP))
         right_foot.addWidget(self.btn_right_keep)
 
@@ -608,8 +610,8 @@ class PhotoCompareDialog(QDialog):
             ("Space", self._toggle_fit_100),
             ("X", self.reject_candidate_and_next),
             ("P", lambda: self._mark_one(self.active_photo_id, ReviewStatus.KEEP)),
-            ("1", lambda: self._mark_one(self.locked_photo_id, ReviewStatus.KEEP)),
-            ("2", lambda: self._mark_one(self.active_photo_id, ReviewStatus.KEEP)),
+            ("1", lambda: self._mark_one(self._left_id, ReviewStatus.KEEP)),
+            ("2", lambda: self._mark_one(self._right_id, ReviewStatus.KEEP)),
         ):
             sc = QShortcut(QKeySequence(seq), self)
             sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -744,7 +746,7 @@ class PhotoCompareDialog(QDialog):
         self.btn_left_lock.setStyleSheet(
             "color: #F5C451; font-weight: 600;" if left_locked else ""
         )
-        self.btn_left_keep.setText("保留 (1)" if left_locked else "保留 (P)")
+        self.btn_left_keep.setText("保留 [键1]")
         self.btn_left_reject.setText("待删" if left_locked else "待删并下一张 (X)")
         self.btn_left_prev.setEnabled((not left_locked) and has_prev)
         self.btn_left_next.setEnabled((not left_locked) and has_next)
@@ -754,7 +756,7 @@ class PhotoCompareDialog(QDialog):
         self.btn_right_lock.setStyleSheet(
             "color: #F5C451; font-weight: 600;" if right_locked else ""
         )
-        self.btn_right_keep.setText("保留 (1)" if right_locked else "保留 (P)")
+        self.btn_right_keep.setText("保留 [键2]")
         self.btn_right_reject.setText("待删" if right_locked else "待删并下一张 (X)")
         self.btn_right_prev.setEnabled((not right_locked) and has_prev)
         self.btn_right_next.setEnabled((not right_locked) and has_next)
