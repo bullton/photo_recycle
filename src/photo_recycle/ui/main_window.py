@@ -1465,6 +1465,13 @@ class MainWindow(QMainWindow):
     ) -> None:
         self.db.update_photo_focus(photo_id, focus_x, focus_y, focus_label)
         self.model.update_record_focus(photo_id, focus_x, focus_y, focus_label)
+        if (
+            self.inspector._current_record is not None
+            and self.inspector._current_record.id == photo_id
+        ):
+            self.inspector._current_record.focus_x = focus_x
+            self.inspector._current_record.focus_y = focus_y
+            self.inspector._current_record.focus_label = focus_label
         self._schedule_portable_sync()
 
     def _on_mark_visible_reject(self) -> None:

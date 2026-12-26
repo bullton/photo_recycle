@@ -472,3 +472,145 @@ def test_yolo_detect_with_crop_fallback_recovers_small_subject(monkeypatch) -> N
     assert single_calls == [0.28]
     assert len(immediate) == 1
     assert immediate[0].box == (0.3, 0.3, 0.6, 0.6)
+
+
+def test_inspector_full_res_refines_coarse_focus_only_on_tier_upgrade(
+    qtbot,
+    monkeypatch,
+    db_and_cache: tuple[PhotoDatabase, ThumbCache],
+    tmp_path: Path,
+) -> None:
+    import photo_recycle.ui.inspector_panel as inspector_mod
+    from photo_recycle.ui.inspector_panel import InspectorPanel, _focus_label_tier
+
+    # AC-1: Tier grading verification
+    assert _focus_label_tier("人眼") == 3
+    assert _focus_label_tier("鸟眼") == 3
+    assert _focus_label_tier("猫眼") == 3
+    assert _focus_label_tier("狗眼") == 3
+    assert _focus_label_tier("鸟") == 2
+    assert _focus_label_tier("人物") == 2
+    assert _focus_label_tier("汽车") == 2
+    assert _focus_label_tier("主体") == 1
+    assert _focus_label_tier("中心") == 0
+    assert _focus_label_tier("锐度焦点") == 0
+    assert _focus_label_tier("自动焦点") == 0
+    assert _focus_label_tier("") == 0
+
+    db, cache = db_and_cache
+    lib = tmp_path / "refine_lib"
+    lib.mkdir()
+    save_rgb_as_jpg(make_sharp_rgb(w=900, h=600, seed=51), lib / "BIRD_REFINE.jpg")
+
+    import photo_recycle.core.scanner as scanner_mod
+
+    monkeypatch.setattr(
+        scanner_mod,
+        "detect_smart_focus",
+        lambda *_args, **_kwargs: FocusResult(x=0.30, y=0.30, label="鸟", source="yolo", confidence=0.80),
+    )
+    PhotoScanner(db, cache, QualityThresholds()).scan_directory(lib, workers_override=2)
+    rec = db.query_photos(FilterCriteria())[0]
+    assert (rec.focus_label or "") == "鸟"
+
+    panel = InspectorPanel(cache)
+    panel.resize(480, 640)
+    panel.show()
+    qtbot.addWidget(panel)
+
+    # Case 1: Tier 2 ("鸟") -> Tier 3 ("鸟眼") upgrades and emits focus_detected
+    emitted: list[tuple[int, float, float, str]] = []
+    panel.focus_detected.connect(lambda pid, fx, fy, lbl: emitted.append((pid, fx, fy, lbl)))
+    monkeypatch.setattr(
+        inspector_mod,
+        "detect_smart_focus",
+        lambda *_args, **_kwargs: FocusResult(x=0.42, y=0.25, label="鸟眼", source="bird_eye_onnx", confidence=0.92),
+    )
+    panel.show_photo(rec, position=1, total=1)
+    qtbot.waitUntil(lambda: panel._full_res_loaded_for_id == rec.id, timeout=5000)
+
+    assert "100% 焦点 · 鸟眼" in panel.lbl_focus_status.text()
+    assert abs(panel.loupe_100.focus_norm[0] - 0.42) < 0.08
+    assert abs(panel.loupe_100.focus_norm[1] - 0.25) < 0.08
+    assert len(emitted) == 1
+    assert emitted[0][0] == rec.id
+    assert emitted[0][3] == "鸟眼"
+
+    # Case 2 & 3: Tier 2 ("鸟") with lower/equal refined tier ("中心", "鸟") keeps old focus and does NOT emit
+    for downgrade_label, downgrade_xy in (("中心", (0.50, 0.50)), ("鸟", (0.75, 0.75))):
+        rec.focus_x = 0.30
+        rec.focus_y = 0.30
+        rec.focus_label = "鸟"
+        emitted.clear()
+        panel._full_res_loaded_for_id = None
+        monkeypatch.setattr(
+            inspector_mod,
+            "detect_smart_focus",
+            lambda *_args, _lbl=downgrade_label, _xy=downgrade_xy, **_kwargs: FocusResult(
+                x=_xy[0], y=_xy[1], label=_lbl, source="test", confidence=0.70
+            ),
+        )
+        panel.show_photo(rec, position=1, total=1)
+        qtbot.waitUntil(lambda: panel._full_res_loaded_for_id == rec.id, timeout=5000)
+
+        assert "100% 焦点 · 鸟" in panel.lbl_focus_status.text()
+        assert abs(panel.loupe_100.focus_norm[0] - 0.30) < 0.08
+        assert abs(panel.loupe_100.focus_norm[1] - 0.30) < 0.08
+        assert emitted == []
+
+    panel.shutdown()
+    panel.close()
+
+
+def test_inspector_skips_full_res_refine_when_eye_focus_already_cached(
+    qtbot,
+    monkeypatch,
+    db_and_cache: tuple[PhotoDatabase, ThumbCache],
+    tmp_path: Path,
+) -> None:
+    import photo_recycle.core.scanner as scanner_mod
+    import photo_recycle.ui.inspector_panel as inspector_mod
+    from photo_recycle.ui.inspector_panel import InspectorPanel
+
+    db, cache = db_and_cache
+    lib = tmp_path / "eye_cached_lib"
+    lib.mkdir()
+    save_rgb_as_jpg(make_sharp_rgb(w=800, h=600, seed=61), lib / "EYE_CACHED.jpg")
+
+    monkeypatch.setattr(
+        scanner_mod,
+        "detect_smart_focus",
+        lambda *_args, **_kwargs: FocusResult(x=0.35, y=0.28, label="人眼", source="vision_eye", confidence=0.95),
+    )
+    PhotoScanner(db, cache, QualityThresholds()).scan_directory(lib, workers_override=2)
+    rec = db.query_photos(FilterCriteria())[0]
+
+    panel = InspectorPanel(cache)
+    panel.resize(480, 640)
+    panel.show()
+    qtbot.addWidget(panel)
+
+    calls: list[int] = []
+
+    def fail_if_called(*_args, **_kwargs):
+        calls.append(1)
+        raise AssertionError("detect_smart_focus must not be called for cached eye focus")
+
+    monkeypatch.setattr(inspector_mod, "detect_smart_focus", fail_if_called)
+    emitted: list[tuple[int, float, float, str]] = []
+    panel.focus_detected.connect(lambda pid, fx, fy, lbl: emitted.append((pid, fx, fy, lbl)))
+
+    for eye_label in ("人眼", "鸟眼"):
+        rec.focus_x = 0.35
+        rec.focus_y = 0.28
+        rec.focus_label = eye_label
+        panel._full_res_loaded_for_id = None
+        panel.show_photo(rec, position=1, total=1)
+        qtbot.waitUntil(lambda: panel._full_res_loaded_for_id == rec.id, timeout=5000)
+        assert f"100% 焦点 · {eye_label}" in panel.lbl_focus_status.text()
+
+    assert calls == []
+    assert emitted == []
+
+    panel.shutdown()
+    panel.close()

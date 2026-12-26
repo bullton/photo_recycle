@@ -6,6 +6,9 @@ import threading
 from pathlib import Path
 from typing import Callable
 
+import cv2
+import numpy as np
+
 from PySide6.QtCore import QEvent, QObject, QRectF, QRunnable, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPainterPath, QPen, QPixmap, QWheelEvent
 from PySide6.QtWidgets import (
@@ -31,6 +34,48 @@ from photo_recycle.storage.thumb_cache import ThumbCache
 from photo_recycle.ui.theme import format_bytes
 
 
+_FOCUS_REFINE_MAX_DIM: int = 2048
+_COARSE_FOCUS_LABELS: frozenset[str] = frozenset({"", "自动焦点", "中心", "锐度焦点"})
+
+
+def _focus_label_tier(label: str) -> int:
+    """Rate semantic precision tier of a focus label to prevent downgrades/jitter.
+
+    - Tier 3 (highest, skip re-refinement): non-empty and ends with "眼"
+      (e.g. "人眼", "鸟眼", "猫眼", "狗眼")
+    - Tier 2 (specific object class): non-empty and not in coarse/subject labels
+    - Tier 1 (generic foreground subject): "主体"
+    - Tier 0 (coarse fallback): "", "自动焦点", "中心", "锐度焦点"
+    """
+    text = (label or "").strip()
+    if not text or text in _COARSE_FOCUS_LABELS:
+        return 0
+    if text == "主体":
+        return 1
+    if text.endswith("眼"):
+        return 3
+    return 2
+
+
+def _should_refine_cached_focus(cached_focus: tuple[float, float, str] | None) -> bool:
+    """Return True when cached focus is missing or below eye-level precision (Tier < 3)."""
+    if cached_focus is None:
+        return True
+    return _focus_label_tier(cached_focus[2]) < 3
+
+
+def _resize_for_focus_refine(rgb: np.ndarray, max_dim: int = _FOCUS_REFINE_MAX_DIM) -> np.ndarray:
+    """Downscale RGB image so its longest edge is at most ``max_dim`` pixels."""
+    h, w = rgb.shape[:2]
+    longest = max(h, w)
+    if longest <= max_dim or longest <= 0:
+        return rgb
+    scale = float(max_dim) / float(longest)
+    new_w = max(1, int(round(w * scale)))
+    new_h = max(1, int(round(h * scale)))
+    return cv2.resize(rgb, (new_w, new_h), interpolation=cv2.INTER_AREA)
+
+
 class _FullResSignals(QObject):
     loaded = Signal(int, QImage, float, float, str, bool)  # req_id, image, fx, fy, label, newly_detected
 
@@ -46,6 +91,8 @@ class _FullResTask(QRunnable):
         signals: _FullResSignals,
         shutdown_event: threading.Event,
         is_stale: Callable[[int], bool],
+        *,
+        enable_full_res_refine: bool = True,
     ) -> None:
         super().__init__()
         self.req_id = req_id
@@ -54,6 +101,7 @@ class _FullResTask(QRunnable):
         self.signals = signals
         self.shutdown_event = shutdown_event
         self.is_stale = is_stale
+        self.enable_full_res_refine = enable_full_res_refine
 
     def run(self) -> None:
         if self.shutdown_event.is_set() or self.is_stale(self.req_id):
@@ -62,13 +110,29 @@ class _FullResTask(QRunnable):
             rgb = decode_full_resolution(self.path)
             if self.shutdown_event.is_set() or self.is_stale(self.req_id):
                 return
-            if self.cached_focus is not None:
-                fx, fy, label = self.cached_focus
-                newly_detected = False
-            else:
-                focus_res = detect_smart_focus(rgb)
+            if self.cached_focus is None:
+                work_rgb = _resize_for_focus_refine(rgb, _FOCUS_REFINE_MAX_DIM)
+                if self.shutdown_event.is_set() or self.is_stale(self.req_id):
+                    return
+                focus_res = detect_smart_focus(work_rgb)
+                if self.shutdown_event.is_set() or self.is_stale(self.req_id):
+                    return
                 fx, fy, label = focus_res.x, focus_res.y, focus_res.label
                 newly_detected = True
+            else:
+                fx, fy, label = self.cached_focus
+                newly_detected = False
+                if self.enable_full_res_refine and _should_refine_cached_focus(self.cached_focus):
+                    work_rgb = _resize_for_focus_refine(rgb, _FOCUS_REFINE_MAX_DIM)
+                    if self.shutdown_event.is_set() or self.is_stale(self.req_id):
+                        return
+                    focus_res = detect_smart_focus(work_rgb)
+                    if self.shutdown_event.is_set() or self.is_stale(self.req_id):
+                        return
+                    new_label = focus_res.label or "自动焦点"
+                    if _focus_label_tier(new_label) > _focus_label_tier(label):
+                        fx, fy, label = focus_res.x, focus_res.y, new_label
+                        newly_detected = True
             if self.shutdown_event.is_set() or self.is_stale(self.req_id):
                 return
             h, w, ch = rgb.shape
