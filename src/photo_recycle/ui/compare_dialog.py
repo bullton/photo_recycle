@@ -229,6 +229,7 @@ class PhotoCompareDialog(QDialog):
         photos: list[PhotoRecord],
         *,
         baseline_id: int | None = None,
+        candidate_id: int | None = None,
         window_title: str | None = None,
         parent: QWidget | None = None,
     ) -> None:
@@ -237,13 +238,26 @@ class PhotoCompareDialog(QDialog):
         self.thumb_cache = thumb_cache
         self.photos: list[PhotoRecord] = list(photos)
         self._by_id: dict[int, PhotoRecord] = {p.id: p for p in self.photos}
+        self._id_to_index: dict[int, int] = {p.id: i for i, p in enumerate(self.photos)}
 
         self._left_id: int = (
             baseline_id if (baseline_id is not None and baseline_id in self._by_id) else self.photos[0].id
         )
-        other_ids = [p.id for p in self.photos if p.id != self._left_id]
-        self._right_id: int = other_ids[0] if other_ids else self._left_id
+        left_idx = self._id_to_index[self._left_id]
+        if candidate_id is not None and candidate_id in self._by_id and candidate_id != self._left_id:
+            self._right_id = candidate_id
+        elif left_idx + 1 < len(self.photos):
+            self._right_id = self.photos[left_idx + 1].id
+        elif len(self.photos) >= 2:
+            self._right_id = self.photos[left_idx - 1].id
+        else:
+            self._right_id = self._left_id
         self._locked_side: Literal["left", "right"] = "left"
+        self._progress_idx: int = max(
+            self._id_to_index[self._left_id],
+            self._id_to_index[self._right_id],
+        )
+        self._seen_ids: set[int] = {self._left_id, self._right_id}
 
         self._full_res_cache: OrderedDict[int, QPixmap] = OrderedDict()
         self._inflight_ids: set[int] = set()
@@ -315,10 +329,55 @@ class PhotoCompareDialog(QDialog):
         """Backward-compatible alias of active_photo_id."""
         return self.active_photo_id
 
+    @property
+    def progress_index(self) -> int:
+        """Monotonic frontier index in self.photos."""
+        return self._progress_idx
+
+    def _next_unseen_photo_id(self) -> int | None:
+        locked_id = self.locked_photo_id
+        for i in range(self._progress_idx + 1, len(self.photos)):
+            pid = self.photos[i].id
+            if pid != locked_id and pid not in self._seen_ids:
+                return pid
+        return None
+
+    def _prev_photo_id(self) -> int | None:
+        locked_id = self.locked_photo_id
+        cur_idx = self._id_to_index.get(self.active_photo_id, 0)
+        for i in range(cur_idx - 1, -1, -1):
+            pid = self.photos[i].id
+            if pid != locked_id:
+                return pid
+        return None
+
+    def has_next_candidate(self) -> bool:
+        """Return True if an unseen photo exists strictly beyond the monotonic frontier."""
+        return self._next_unseen_photo_id() is not None
+
+    def has_prev_candidate(self) -> bool:
+        """Return True if an earlier photo exists before the active photo."""
+        return self._prev_photo_id() is not None
+
     def lock_side(self, side: Literal["left", "right"]) -> None:
-        """Lock 'left' or 'right' pane in-place without swapping pane positions."""
-        if side not in ("left", "right") or self._locked_side == side:
+        """Lock 'left' or 'right' pane in-place without swapping pane positions.
+
+        Switching lock auto-marks the previously locked photo as REJECT if it is not KEEP.
+        """
+        if side not in ("left", "right"):
             return
+        if self._locked_side == side:
+            left_locked = side == "left"
+            self.btn_left_lock.setChecked(left_locked)
+            self.btn_right_lock.setChecked(not left_locked)
+            return
+        prev_locked_id = self.locked_photo_id
+        prev_rec = self._by_id.get(prev_locked_id)
+        if prev_rec is not None and prev_rec.review_status != ReviewStatus.KEEP:
+            if prev_rec.review_status != ReviewStatus.REJECT:
+                self.db.set_review_status([prev_locked_id], ReviewStatus.REJECT)
+                prev_rec.review_status = ReviewStatus.REJECT
+                self.statuses_changed.emit([prev_locked_id], str(ReviewStatus.REJECT))
         self._locked_side = side
         self._refresh_headers_and_views(reload_left=False, reload_right=False)
         self._refresh_filmstrip()
@@ -367,7 +426,9 @@ class PhotoCompareDialog(QDialog):
 
         top.addStretch(1)
 
-        self.btn_keep_only_baseline = QPushButton("仅保留锁定图，其余待删")
+        self.btn_keep_only_baseline = QPushButton(
+            f"仅保留锁定图，其余 {max(0, len(self.photos) - 1)} 张待删"
+        )
         self.btn_keep_only_baseline.setObjectName("PrimaryBtn")
         self.btn_keep_only_baseline.setToolTip("将当前锁定图标为“保留”，当前对比组中其余全部照片标为“待删”")
         self.btn_keep_only_baseline.clicked.connect(self.keep_baseline_reject_rest)
@@ -456,12 +517,6 @@ class PhotoCompareDialog(QDialog):
         self.btn_right_lock.clicked.connect(lambda: self.lock_side("right"))
         right_foot.addWidget(self.btn_right_lock)
 
-        self.btn_promote_baseline = QPushButton("设为基线 (S)")
-        self.btn_promote_baseline.setObjectName("PrimaryBtn")
-        self.btn_promote_baseline.setToolTip("将当前未锁定照片晋升为锁定图，并自动切换下一张对比")
-        self.btn_promote_baseline.clicked.connect(self.promote_candidate_to_baseline)
-        right_foot.addWidget(self.btn_promote_baseline)
-
         self.btn_right_keep = QPushButton("保留 (P)")
         self.btn_right_keep.setObjectName("KeepBtn")
         self.btn_right_keep.clicked.connect(lambda: self._mark_one(self._right_id, ReviewStatus.KEEP))
@@ -471,6 +526,10 @@ class PhotoCompareDialog(QDialog):
         self.btn_right_reject.setObjectName("DangerBtn")
         self.btn_right_reject.clicked.connect(lambda: self._reject_side("right"))
         right_foot.addWidget(self.btn_right_reject)
+
+        self.btn_right_reset = QPushButton("重置")
+        self.btn_right_reset.clicked.connect(lambda: self._mark_one(self._right_id, ReviewStatus.UNREVIEWED))
+        right_foot.addWidget(self.btn_right_reset)
 
         self.btn_right_prev = QPushButton("◀")
         self.btn_right_prev.setToolTip("上一张对比候选 (←)")
@@ -519,7 +578,6 @@ class PhotoCompareDialog(QDialog):
             ("Right", self.next_candidate),
             ("L", self.toggle_lock_side),
             ("Space", self._toggle_fit_100),
-            ("S", self.promote_candidate_to_baseline),
             ("X", self.reject_candidate_and_next),
             ("P", lambda: self._mark_one(self.active_photo_id, ReviewStatus.KEEP)),
             ("1", lambda: self._mark_one(self.locked_photo_id, ReviewStatus.KEEP)),
@@ -578,13 +636,9 @@ class PhotoCompareDialog(QDialog):
 
     def _refresh_headers_and_views(self, *, reload_left: bool = True, reload_right: bool = True) -> None:
         locked_id = self.locked_photo_id
-        active_id = self.active_photo_id
         locked_rec = self._by_id[locked_id]
         left_rec = self._by_id[self._left_id]
         right_rec = self._by_id[self._right_id]
-
-        cand_list = [p.id for p in self.photos if p.id != locked_id]
-        cand_total = max(1, len(cand_list))
 
         locked_card_style = (
             "QFrame#PanelSurface { background: #222225; border: 2px solid #C98A1B; border-radius: 6px; }"
@@ -604,19 +658,22 @@ class PhotoCompareDialog(QDialog):
             )
 
         def _fmt_active(rec: PhotoRecord) -> str:
-            pos = (cand_list.index(rec.id) + 1) if rec.id in cand_list else 1
+            pos = self._id_to_index.get(rec.id, 0) + 1
+            total = len(self.photos)
+            end_hint = " · 已到最后一张" if not has_next else ""
             q_diff = rec.quality_score - locked_rec.quality_score
             s_diff = rec.sharpness_score - locked_rec.sharpness_score
             star = f" [{rec.star_text}]" if rec.rating > 0 else ""
             focus = f" · 焦点:{rec.focus_label}" if rec.focus_label else ""
             return (
-                f"▸ 对比 [{pos}/{cand_total}]  {rec.filename}{star}\n"
+                f"▸ 对比 [{pos}/{total}]{end_hint}  {rec.filename}{star}\n"
                 f"质量 {rec.quality_score:.1f} ({q_diff:+.1f})  |  锐度 {rec.sharpness_score:.1f} ({s_diff:+.1f}){focus}"
             )
 
         left_locked = self._locked_side == "left"
         right_locked = not left_locked
-        can_step = len(self.photos) > 1
+        has_prev = self.has_prev_candidate()
+        has_next = self.has_next_candidate()
 
         self.left_card.setStyleSheet(locked_card_style if left_locked else active_card_style)
         self.lbl_left_header.setStyleSheet(locked_hdr_style if left_locked else active_hdr_style)
@@ -635,8 +692,8 @@ class PhotoCompareDialog(QDialog):
         )
         self.btn_left_keep.setText("保留 (1)" if left_locked else "保留 (P)")
         self.btn_left_reject.setText("待删" if left_locked else "待删并下一张 (X)")
-        self.btn_left_prev.setEnabled((not left_locked) and can_step)
-        self.btn_left_next.setEnabled((not left_locked) and can_step)
+        self.btn_left_prev.setEnabled((not left_locked) and has_prev)
+        self.btn_left_next.setEnabled((not left_locked) and has_next)
 
         self.btn_right_lock.setChecked(right_locked)
         self.btn_right_lock.setText("★ 已锁定" if right_locked else "锁定此图 (L)")
@@ -645,8 +702,8 @@ class PhotoCompareDialog(QDialog):
         )
         self.btn_right_keep.setText("保留 (1)" if right_locked else "保留 (P)")
         self.btn_right_reject.setText("待删" if right_locked else "待删并下一张 (X)")
-        self.btn_right_prev.setEnabled((not right_locked) and can_step)
-        self.btn_right_next.setEnabled((not right_locked) and can_step)
+        self.btn_right_prev.setEnabled((not right_locked) and has_prev)
+        self.btn_right_next.setEnabled((not right_locked) and has_next)
 
         if reload_left:
             pm_l, _ = self._best_pixmap_for(left_rec)
@@ -654,8 +711,6 @@ class PhotoCompareDialog(QDialog):
         if reload_right:
             pm_r, _ = self._best_pixmap_for(right_rec)
             self.right_view.set_pixmap(pm_r, preserve_view=True)
-
-        self.btn_promote_baseline.setEnabled(active_id != locked_id)
 
     def _refresh_filmstrip(self) -> None:
         self.filmstrip.clear()
@@ -735,6 +790,7 @@ class PhotoCompareDialog(QDialog):
         if photo_id == self.locked_photo_id:
             return
         old_locked = self.locked_photo_id
+        self._seen_ids.add(photo_id)
         if self._locked_side == "left":
             self._left_id = photo_id
             if self._right_id == photo_id:
@@ -750,6 +806,7 @@ class PhotoCompareDialog(QDialog):
             return
         if photo_id == self.locked_photo_id and len(self.photos) > 1:
             return
+        self._seen_ids.add(photo_id)
         if self._locked_side == "left":
             self._right_id = photo_id
             self._refresh_headers_and_views(reload_left=False, reload_right=True)
@@ -765,58 +822,40 @@ class PhotoCompareDialog(QDialog):
         self._refresh_all()
 
     def promote_candidate_to_baseline(self) -> None:
-        """Promote unlocked candidate into the locked slot and advance the unlocked slot."""
+        """Switch lock to the current unlocked photo and advance the other pane."""
         if len(self.photos) <= 1:
             return
-        old_cand = self.active_photo_id
-        old_base = self.locked_photo_id
-        if old_cand == old_base:
-            return
-        new_base = old_cand
-        others = [p.id for p in self.photos if p.id != new_base]
-        if len(others) == 1:
-            new_cand = others[0]
-        else:
-            all_ids = [p.id for p in self.photos]
-            cur_idx = all_ids.index(old_cand)
-            new_cand = others[0]
-            for offset in range(1, len(all_ids)):
-                cand_id = all_ids[(cur_idx + offset) % len(all_ids)]
-                if cand_id != new_base and cand_id != old_base:
-                    new_cand = cand_id
-                    break
-        if self._locked_side == "left":
-            self._left_id = new_base
-            self._right_id = new_cand
-        else:
-            self._right_id = new_base
-            self._left_id = new_cand
-        self._refresh_all()
+        self.toggle_lock_side()
+        self.next_candidate()
 
-    def _step_candidate(self, delta: int) -> None:
-        locked_id = self.locked_photo_id
-        others = [p.id for p in self.photos if p.id != locked_id]
-        if not others:
-            return
-        active_id = self.active_photo_id
-        if active_id not in others:
-            new_active = others[0]
-        else:
-            idx = (others.index(active_id) + delta) % len(others)
-            new_active = others[idx]
+    def next_candidate(self) -> bool:
+        next_id = self._next_unseen_photo_id()
+        if next_id is None:
+            return False
+        self._progress_idx = max(self._progress_idx, self._id_to_index[next_id])
+        self._seen_ids.add(next_id)
         if self._locked_side == "left":
-            self._right_id = new_active
+            self._right_id = next_id
             self._refresh_headers_and_views(reload_left=False, reload_right=True)
         else:
-            self._left_id = new_active
+            self._left_id = next_id
             self._refresh_headers_and_views(reload_left=True, reload_right=False)
         self._refresh_filmstrip()
+        return True
 
-    def next_candidate(self) -> None:
-        self._step_candidate(1)
-
-    def prev_candidate(self) -> None:
-        self._step_candidate(-1)
+    def prev_candidate(self) -> bool:
+        prev_id = self._prev_photo_id()
+        if prev_id is None:
+            return False
+        self._seen_ids.add(prev_id)
+        if self._locked_side == "left":
+            self._right_id = prev_id
+            self._refresh_headers_and_views(reload_left=False, reload_right=True)
+        else:
+            self._left_id = prev_id
+            self._refresh_headers_and_views(reload_left=True, reload_right=False)
+        self._refresh_filmstrip()
+        return True
 
     def _reject_side(self, side: Literal["left", "right"]) -> None:
         if side == self._locked_side:

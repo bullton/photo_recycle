@@ -381,6 +381,7 @@ class InspectorPanel(QWidget):
     mark_status_requested = Signal(int, str)  # photo_id, ReviewStatus value
     compare_burst_requested = Signal(int)  # burst_group_id
     compare_selected_requested = Signal()
+    compare_list_requested = Signal()
     focus_detected = Signal(int, float, float, str)  # photo_id, fx, fy, focus_label
 
     def __init__(self, thumb_cache: ThumbCache, parent: QWidget | None = None) -> None:
@@ -389,6 +390,7 @@ class InspectorPanel(QWidget):
         self.thumb_cache = thumb_cache
         self._current_record: PhotoRecord | None = None
         self._selected_count: int = 0
+        self._grid_photo_count: int = 0
         self._req_id = 0
         self._pending_req: tuple[int, Path, tuple[float, float, str] | None] | None = None
         self._full_res_loaded_for_id: int | None = None
@@ -614,7 +616,6 @@ class InspectorPanel(QWidget):
         self.btn_keep.setEnabled(False)
         self.btn_reject.setEnabled(False)
         self.btn_unreview.setEnabled(False)
-        self.btn_burst_compare.setEnabled(False)
         self._update_compare_button()
         self.btn_reset_focus.setEnabled(False)
         for btn in (self.btn_zoom_50, self.btn_zoom_100, self.btn_zoom_200):
@@ -653,7 +654,6 @@ class InspectorPanel(QWidget):
         self.btn_keep.setEnabled(True)
         self.btn_reject.setEnabled(True)
         self.btn_unreview.setEnabled(True)
-        self.btn_burst_compare.setEnabled(rec.burst_group_id is not None)
         self._update_compare_button()
         self.btn_reset_focus.setEnabled(True)
         for btn in (self.btn_zoom_50, self.btn_zoom_100, self.btn_zoom_200):
@@ -835,6 +835,11 @@ class InspectorPanel(QWidget):
         self._selected_count = max(0, int(count))
         self._update_compare_button()
 
+    def set_grid_photo_count(self, count: int) -> None:
+        """Update total photo count in current grid so '连拍对比 (C)' is enabled when count >= 2."""
+        self._grid_photo_count = max(0, int(count))
+        self._update_compare_button()
+
     def _update_compare_button(self) -> None:
         if self._selected_count >= 2:
             self.btn_burst_compare.setText(f"PK 对比 ({self._selected_count}张) (C)")
@@ -845,8 +850,9 @@ class InspectorPanel(QWidget):
                 self.btn_burst_compare.style().polish(self.btn_burst_compare)
         else:
             self.btn_burst_compare.setText("连拍对比 (C)")
+            can_list = self._grid_photo_count >= 2
             can_burst = self._current_record is not None and self._current_record.burst_group_id is not None
-            self.btn_burst_compare.setEnabled(can_burst)
+            self.btn_burst_compare.setEnabled(can_list or can_burst)
             if self.btn_burst_compare.objectName():
                 self.btn_burst_compare.setObjectName("")
                 self.btn_burst_compare.style().unpolish(self.btn_burst_compare)
@@ -855,5 +861,5 @@ class InspectorPanel(QWidget):
     def _on_compare_clicked(self) -> None:
         if self._selected_count >= 2:
             self.compare_selected_requested.emit()
-        elif self._current_record and self._current_record.burst_group_id is not None:
-            self.compare_burst_requested.emit(self._current_record.burst_group_id)
+        else:
+            self.compare_list_requested.emit()

@@ -153,6 +153,10 @@ class PhotoListModel(QAbstractListModel):
     def all_ids(self) -> list[int]:
         return [r.id for r in self._records]
 
+    def all_records(self) -> list[PhotoRecord]:
+        """Return a shallow copy of all currently displayed records in active sort order."""
+        return list(self._records)
+
     def update_record_status(self, photo_ids: list[int], status: ReviewStatus) -> None:
         for pid in photo_ids:
             row = self._id_to_row.get(pid)

@@ -1,10 +1,10 @@
-"""Tests for multi-photo popup PK comparison window with pinned baseline."""
+"""Tests for multi-photo popup PK comparison window with dual-side lock & monotonic progress."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QItemSelection, QItemSelectionModel
+from PySide6.QtCore import QItemSelection, QItemSelectionModel, Qt
 
 from photo_recycle.config import QualityThresholds
 from photo_recycle.core.scanner import PhotoScanner
@@ -35,8 +35,9 @@ def test_multi_select_pk_compare_dialog_baseline_pin_and_triage_sync(
     qtbot.addWidget(win)
     qtbot.waitUntil(lambda: win.model.rowCount() == 4, timeout=3000)
 
-    # Single selection -> not in PK mode
+    # Single selection -> not in PK mode, still enabled for list compare
     assert win.inspector.btn_burst_compare.text() == "连拍对比 (C)"
+    assert win.inspector.btn_burst_compare.isEnabled() is True
 
     # Multi-select first 3 photos
     sel = QItemSelection(win.model.index(0, 0), win.model.index(2, 0))
@@ -64,10 +65,11 @@ def test_multi_select_pk_compare_dialog_baseline_pin_and_triage_sync(
     dlg.swap_sides()
     assert dlg.baseline_id == p0 and dlg.candidate_id == p1
 
-    # Promote right candidate p1 to pinned baseline -> p1 becomes baseline and right advances to p2
+    # Promote right candidate p1 via backward-compatible method -> p1 locked, p0 auto-rejected, left advances to p2
     dlg.promote_candidate_to_baseline()
     assert dlg.baseline_id == p1
     assert dlg.candidate_id == p2
+    assert db.get_photos_by_ids([p0])[0].review_status == ReviewStatus.REJECT
 
     # Pin p2 directly as baseline -> candidate switches away cleanly
     dlg.set_baseline(p2)
@@ -85,11 +87,12 @@ def test_multi_select_pk_compare_dialog_baseline_pin_and_triage_sync(
     assert abs(dlg.left_view.current_scale - 1.0) < 1e-3
     assert abs(dlg.right_view.current_scale - 1.0) < 1e-3
 
-    # Reject current candidate (p1) & advance -> DB + MainWindow model update live, right moves to p0
+    # Reject current candidate (p1) at end of monotonic frontier -> DB + MainWindow model update live, no wrap-around
     dlg.reject_candidate_and_next()
     assert db.get_photos_by_ids([p1])[0].review_status == ReviewStatus.REJECT
     assert win.model.record_at(1).review_status == ReviewStatus.REJECT
-    assert dlg.candidate_id == p0
+    assert dlg.candidate_id == p1
+    assert dlg.has_next_candidate() is False
 
     # Keep pinned baseline (p2), reject all remaining candidates in PK set
     dlg.keep_baseline_reject_rest()
@@ -101,6 +104,117 @@ def test_multi_select_pk_compare_dialog_baseline_pin_and_triage_sync(
 
     dlg.close()
     assert win.close() is True
+
+
+def test_compare_dialog_monotonic_progress_no_loop_and_auto_reject_on_lock_switch(
+    qtbot,
+    db_and_cache: tuple[PhotoDatabase, ThumbCache],
+    tmp_path: Path,
+) -> None:
+    db, cache = db_and_cache
+    lib = tmp_path / "mono_6"
+    lib.mkdir()
+    for i in range(6):
+        save_rgb_as_jpg(make_sharp_rgb(w=640, h=480, seed=100 + i), lib / f"MN_{i:02d}.jpg")
+
+    PhotoScanner(db, cache, QualityThresholds()).scan_directory(lib, workers_override=2)
+    photos = db.query_photos(FilterCriteria())
+    assert len(photos) == 6
+    p0, p1, p2, p3, p4, p5 = (p.id for p in photos)
+
+    dlg = PhotoCompareDialog(db, cache, photos)
+    dlg.show()
+    qtbot.addWidget(dlg)
+
+    # Redundant "设为基线 (S)" button is removed from UI
+    assert not hasattr(dlg, "btn_promote_baseline")
+    assert "设为基线" not in dlg.right_card.toolTip()
+    assert "其余 5 张待删" in dlg.btn_keep_only_baseline.text()
+
+    # Initial state: left=p0 (locked), right=p1, progress_idx=1
+    assert dlg.locked_side == "left"
+    assert dlg.left_id == p0
+    assert dlg.right_id == p1
+    assert dlg.progress_index == 1
+    assert dlg.has_prev_candidate() is False
+    assert dlg.has_next_candidate() is True
+    assert dlg.btn_left_prev.isEnabled() is False
+    assert dlg.btn_left_next.isEnabled() is False
+    assert dlg.btn_right_prev.isEnabled() is False
+    assert dlg.btn_right_next.isEnabled() is True
+
+    # Clicking already-locked button keeps checked state (REV-19 D-1)
+    qtbot.mouseClick(dlg.btn_left_lock, Qt.MouseButton.LeftButton)
+    assert dlg.locked_side == "left"
+    assert dlg.btn_left_lock.isChecked() is True
+    assert dlg.btn_right_lock.isChecked() is False
+
+    # Step forward monotonically: p1 -> p2 -> p3
+    assert dlg.next_candidate() is True
+    assert dlg.right_id == p2
+    assert dlg.progress_index == 2
+    assert dlg.next_candidate() is True
+    assert dlg.right_id == p3
+    assert dlg.progress_index == 3
+
+    # Switch lock to right (p3): unkept previous locked photo (p0) auto-marks REJECT
+    qtbot.mouseClick(dlg.btn_right_lock, Qt.MouseButton.LeftButton)
+    assert dlg.locked_side == "right"
+    assert dlg.right_id == p3
+    assert dlg.left_id == p0
+    assert dlg.btn_right_lock.isChecked() is True
+    assert dlg.btn_left_lock.isChecked() is False
+    assert db.get_photos_by_ids([p0])[0].review_status == ReviewStatus.REJECT
+
+    # Next after lock switch jumps to p4 (NOT backwards to p1!)
+    assert dlg.next_candidate() is True
+    assert dlg.left_id == p4
+    assert dlg.right_id == p3
+    assert dlg.progress_index == 4
+
+    # Clicking real "待删并下一张 (X)" button on unlocked left side rejects p4 and advances to p5
+    assert dlg.btn_left_reject.text() == "待删并下一张 (X)"
+    qtbot.mouseClick(dlg.btn_left_reject, Qt.MouseButton.LeftButton)
+    assert db.get_photos_by_ids([p4])[0].review_status == ReviewStatus.REJECT
+    assert dlg.left_id == p5
+    assert dlg.right_id == p3
+    assert dlg.progress_index == 5
+
+    # Reached end: NO loop, next button disabled, hint shown
+    assert dlg.has_next_candidate() is False
+    assert dlg.btn_left_next.isEnabled() is False
+    assert "已到最后一张" in dlg.lbl_left_header.text()
+    assert dlg.next_candidate() is False
+    assert dlg.left_id == p5
+
+    # Backtrack monotonically (skips locked p3), stops at p0 without looping
+    assert dlg.prev_candidate() is True
+    assert dlg.left_id == p4
+    assert dlg.progress_index == 5
+    assert dlg.prev_candidate() is True
+    assert dlg.left_id == p2
+    assert dlg.prev_candidate() is True
+    assert dlg.left_id == p1
+    assert dlg.prev_candidate() is True
+    assert dlg.left_id == p0
+    assert dlg.has_prev_candidate() is False
+    assert dlg.btn_left_prev.isEnabled() is False
+    assert dlg.prev_candidate() is False
+    assert dlg.left_id == p0
+
+    # Filmstrip click does not rewind progress_index
+    dlg._on_film_clicked(dlg.filmstrip.item(2))
+    assert dlg.left_id == p2
+    assert dlg.progress_index == 5
+    assert dlg.has_next_candidate() is False
+
+    # Switching lock away from a KEEP-marked photo preserves KEEP (never overwrites to REJECT)
+    dlg._mark_one(p3, ReviewStatus.KEEP)
+    dlg.lock_side("left")
+    assert dlg.locked_side == "left"
+    assert db.get_photos_by_ids([p3])[0].review_status == ReviewStatus.KEEP
+
+    dlg.close()
 
 
 def test_compare_dialog_lock_either_side_and_switch_other_in_place(
@@ -127,11 +241,9 @@ def test_compare_dialog_lock_either_side_and_switch_other_in_place(
     assert dlg.locked_side == "left"
     assert dlg.left_id == p0
     assert dlg.right_id == p1
-    assert dlg.baseline_id == p0
-    assert dlg.candidate_id == p1
     assert dlg.btn_left_prev.isEnabled() is False
     assert dlg.btn_left_next.isEnabled() is False
-    assert dlg.btn_right_prev.isEnabled() is True
+    assert dlg.btn_right_prev.isEnabled() is False
     assert dlg.btn_right_next.isEnabled() is True
 
     # Lock right side in-place -> NO swap of left_id / right_id!
@@ -143,16 +255,16 @@ def test_compare_dialog_lock_either_side_and_switch_other_in_place(
     assert dlg.candidate_id == p0
     assert dlg.btn_right_prev.isEnabled() is False
     assert dlg.btn_right_next.isEnabled() is False
-    assert dlg.btn_left_prev.isEnabled() is True
+    assert dlg.btn_left_prev.isEnabled() is False
     assert dlg.btn_left_next.isEnabled() is True
     assert "★ 已锁定" in dlg.lbl_right_header.text()
     assert "▸ 对比" in dlg.lbl_left_header.text()
 
     # Stepping unlocked side updates ONLY left_id; right_id remains locked
-    dlg.next_candidate()
+    assert dlg.next_candidate() is True
     assert dlg.right_id == p1
     assert dlg.left_id == p2
-    dlg.prev_candidate()
+    assert dlg.prev_candidate() is True
     assert dlg.right_id == p1
     assert dlg.left_id == p0
 
@@ -166,27 +278,92 @@ def test_compare_dialog_lock_either_side_and_switch_other_in_place(
     assert dlg.locked_side == "left"
     assert dlg.left_id == p3
     assert dlg.right_id == p1
-    dlg.next_candidate()
-    assert dlg.left_id == p3
-    assert dlg.right_id == p2
 
-    # Switch back to right locked, test reject_candidate_and_next() and keep_baseline_reject_rest()
+    # Switch back to right locked and mark keep/reject rest
     dlg.lock_side("right")
-    assert dlg.right_id == p2
+    assert dlg.right_id == p1
     assert dlg.left_id == p3
-    dlg.reject_candidate_and_next()
-    assert db.get_photos_by_ids([p3])[0].review_status == ReviewStatus.REJECT
-    assert dlg.right_id == p2
-    assert dlg.left_id == p0
-
     dlg.keep_baseline_reject_rest()
     by_id = {r.id: r.review_status for r in db.query_photos(FilterCriteria())}
-    assert by_id[p2] == ReviewStatus.KEEP
+    assert by_id[p1] == ReviewStatus.KEEP
     assert by_id[p0] == ReviewStatus.REJECT
-    assert by_id[p1] == ReviewStatus.REJECT
+    assert by_id[p2] == ReviewStatus.REJECT
     assert by_id[p3] == ReviewStatus.REJECT
 
     dlg.close()
+
+
+def test_list_compare_zero_and_single_selection_respects_active_sort_order(
+    qtbot,
+    db_and_cache: tuple[PhotoDatabase, ThumbCache],
+    tmp_path: Path,
+) -> None:
+    db, cache = db_and_cache
+    lib = tmp_path / "sort_list"
+    lib.mkdir()
+    for i in range(4):
+        save_rgb_as_jpg(make_sharp_rgb(w=640, h=480, seed=80 + i), lib / f"SR_{i:02d}.jpg")
+
+    PhotoScanner(db, cache, QualityThresholds()).scan_directory(lib, workers_override=2)
+
+    win = MainWindow(db=db, thumb_cache=cache)
+    win.resize(1240, 820)
+    win.show()
+    qtbot.addWidget(win)
+    qtbot.waitUntil(lambda: win.model.rowCount() == 4, timeout=3000)
+
+    # Set an explicit sort order in FilterBar (filename_asc if available, else second option)
+    idx_sort = win.filter_bar.combo_sort.findData("filename_asc")
+    if idx_sort >= 0:
+        win.filter_bar.combo_sort.setCurrentIndex(idx_sort)
+    elif win.filter_bar.combo_sort.count() > 1:
+        win.filter_bar.combo_sort.setCurrentIndex(1)
+    qtbot.waitUntil(lambda: win.model.rowCount() == 4, timeout=3000)
+
+    expected_order = [r.id for r in win.model.all_records()]
+    assert len(expected_order) == 4
+
+    # 1. Zero selection -> button stays enabled and opens full sorted list locking 1st vs 2nd
+    win.grid_view.selectionModel().clearSelection()
+    win.inspector.set_selection_count(0)
+    assert win.inspector.btn_burst_compare.text() == "连拍对比 (C)"
+    assert win.inspector.btn_burst_compare.isEnabled() is True
+
+    qtbot.mouseClick(win.inspector.btn_burst_compare, Qt.MouseButton.LeftButton)
+    dlg0 = win._compare_dialog
+    assert isinstance(dlg0, PhotoCompareDialog)
+    qtbot.addWidget(dlg0)
+    assert [p.id for p in dlg0.photos] == expected_order
+    assert dlg0.left_id == expected_order[0]
+    assert dlg0.right_id == expected_order[1]
+    dlg0.close()
+
+    # 2. Single selection on middle photo (index 1) -> locks index 1 vs index 2
+    win.grid_view.select_single_row(1)
+    assert win.inspector.btn_burst_compare.isEnabled() is True
+    qtbot.mouseClick(win.inspector.btn_burst_compare, Qt.MouseButton.LeftButton)
+    dlg1 = win._compare_dialog
+    assert isinstance(dlg1, PhotoCompareDialog)
+    qtbot.addWidget(dlg1)
+    assert [p.id for p in dlg1.photos] == expected_order
+    assert dlg1.left_id == expected_order[1]
+    assert dlg1.right_id == expected_order[2]
+    dlg1.close()
+
+    # 3. Single selection on last photo (index 3) -> locks index 3 vs index 2 safely
+    win.grid_view.select_single_row(3)
+    qtbot.mouseClick(win.inspector.btn_burst_compare, Qt.MouseButton.LeftButton)
+    dlg_last = win._compare_dialog
+    assert isinstance(dlg_last, PhotoCompareDialog)
+    qtbot.addWidget(dlg_last)
+    assert [p.id for p in dlg_last.photos] == expected_order
+    assert dlg_last.left_id == expected_order[3]
+    assert dlg_last.right_id == expected_order[2]
+    assert dlg_last.has_next_candidate() is False
+    assert dlg_last.btn_right_next.isEnabled() is False
+    dlg_last.close()
+
+    assert win.close() is True
 
 
 def test_burst_compare_entry_opens_dual_lock_dialog_with_all_burst_photos(

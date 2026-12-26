@@ -45,7 +45,6 @@ from photo_recycle.storage.portable_index import (
     import_root_portable_index,
 )
 from photo_recycle.storage.thumb_cache import ThumbCache
-from photo_recycle.ui.burst_compare import BurstCompareDialog
 from photo_recycle.ui.compare_dialog import PhotoCompareDialog
 from photo_recycle.ui.delete_dialog import DeleteConfirmDialog, QuarantineManagerDialog
 from photo_recycle.ui.filter_bar import FilterBar
@@ -302,6 +301,7 @@ class MainWindow(QMainWindow):
         self.inspector.mark_status_requested.connect(self._on_inspector_mark)
         self.inspector.compare_burst_requested.connect(self._on_open_burst_compare)
         self.inspector.compare_selected_requested.connect(self.open_photo_compare)
+        self.inspector.compare_list_requested.connect(self._open_current_burst_compare)
         self.inspector.focus_detected.connect(self._on_inspector_focus_detected)
 
         self.splitter.addWidget(self.folder_panel)
@@ -488,6 +488,7 @@ class MainWindow(QMainWindow):
             self._last_counts = empty_counts
             self.filter_bar.update_counts(empty_counts)
             self.model.set_records([])
+            self.inspector.set_grid_photo_count(0)
             self.inspector.show_photo(None)
             self.statusBar().showMessage("已加载目录结构，请在左侧点击文件夹以查看历史数据或开始分析")
             return
@@ -504,6 +505,7 @@ class MainWindow(QMainWindow):
         self._last_counts = counts
         self.filter_bar.update_counts(counts)
         self.model.set_records(records)
+        self.inspector.set_grid_photo_count(self.model.rowCount())
 
         if records:
             target_row = 0
@@ -1276,13 +1278,45 @@ class MainWindow(QMainWindow):
         self.refresh_grid()
 
     def _open_current_burst_compare(self) -> None:
-        if len(self._selected_photo_ids()) >= 2:
+        selected = self._selected_records_in_order()
+        if len(selected) >= 2:
             self.open_photo_compare()
-            return
-        rec = self._current_record()
-        if rec is None or rec.burst_group_id is None:
-            return
-        self._on_open_burst_compare(rec.burst_group_id)
+        elif len(selected) == 1:
+            self.open_list_compare(start_photo_id=selected[0].id)
+        else:
+            self.open_list_compare(start_photo_id=None)
+
+    def open_list_compare(self, *, start_photo_id: int | None = None) -> PhotoCompareDialog | None:
+        records = self.model.all_records()
+        if len(records) < 2:
+            return None
+        if start_photo_id is None:
+            base_id = records[0].id
+            cand_id = records[1].id
+        else:
+            idx_map = {r.id: i for i, r in enumerate(records)}
+            k = idx_map.get(start_photo_id, 0)
+            base_id = records[k].id
+            cand_id = records[k + 1].id if k + 1 < len(records) else records[k - 1].id
+        if self._compare_dialog is not None:
+            self._compare_dialog.close()
+            self._compare_dialog = None
+        dlg = PhotoCompareDialog(
+            self.db,
+            self.thumb_cache,
+            records,
+            baseline_id=base_id,
+            candidate_id=cand_id,
+            window_title=f"连拍双图锁定对比（共 {len(records)} 张）",
+            parent=self,
+        )
+        dlg.statuses_changed.connect(self._on_compare_statuses_changed)
+        dlg.finished.connect(self._on_compare_dialog_closed)
+        self._compare_dialog = dlg
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+        return dlg
 
     def open_photo_compare(self) -> PhotoCompareDialog | None:
         records = self._selected_records_in_order()

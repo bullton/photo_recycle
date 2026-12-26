@@ -1,6 +1,6 @@
 # PhotoRecycle Sprint 任务看板（Sprint Board）
 
-> **当前阶段**：`US-19`（双图对比任意侧锁定与连拍直达选图）已通过独立 QA 并本地 `auto-committed`，**停在 Gate 4 等待 PO 终验与推送**
+> **当前阶段**：`US-19`（v2：单调进度/切锁自动标删/0选与单选连拍对比）已通过第 2 轮独立 QA 并本地 `auto-committed`，**停在 Gate 4 等待 PO 实机复验与推送**
 > **参考规划文档**：[WINDOWS_ADAPTATION_PLAN.md](../docs/WINDOWS_ADAPTATION_PLAN.md)（M0–M2 已完成）、[PRODUCT_ROADMAP.md](../docs/PRODUCT_ROADMAP.md)  
 > **流程规范真相源**：[rules.md](rules.md)
 
@@ -111,7 +111,7 @@ US-16 (人眼 + 通用主体合焦) ──▶ US-17 (鸟眼 + 动物眼 ONNX)
 
 | Story ID | 标题 | 优先级 | 负责角色 | 状态 | 返工次数 | Spec | Review | 备注 |
 | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| `US-19` | 双图对比支持任意侧锁定、原地切换锁定与连拍组直达选图 | P1 | PO (auto-committed) | `PO Acceptance` | 0 | [US-19.md](specs/US-19.md) | [REV-19.md](reviews/REV-19.md) | 跨平台共用（Layer 1）；3 文件；QA `PASS`（`14 passed`，1 项无关 Windows 剪贴板锁），已本地 `auto-committed` 待 Gate 4 |
+| `US-19` | 双图锁定对比（单调进度、切锁自动标删与当前排序列表直达选图） | P1 | PO (auto-committed) | `PO Acceptance` | 1 | [US-19.md](specs/US-19.md) | [REV-19.md](reviews/REV-19.md) | 跨平台共用（Layer 1）；5 文件；第 2 轮 QA `PASS`（`7 passed` + 关联回归 `12 passed`），已本地 `auto-committed` 待 Gate 4 |
 
 ---
 
@@ -145,7 +145,7 @@ US-16 (人眼 + 通用主体合焦) ──▶ US-17 (鸟眼 + 动物眼 ONNX)
 | 2026-12-20 | **QA 复核（体验修复）** | `US-18` | 第 1 轮独立审查为 `PASS`（[REV-18.md](reviews/REV-18.md)，验收 `3 passed`，2 文件边界/零依赖/无 Schema 变更合规）；全量 `97 passed, 2 failed`，两项失败经暂存改动复跑确认为 `HEAD` 既有问题，与本 Story 无关。 | ✅ 已关闭 |
 | 2026-12-24 | **Gate 4** | `US-18` | `US-18` 已通过独立 QA 审查（[REV-18.md](reviews/REV-18.md): `PASS`，`3 passed`），PO 已确认验收关闭。 | ✅ 已关闭 |
 | 2026-12-24 | **Gate 1（增补 Story）** | `US-19` | PO 已确认 [US-19.md](specs/US-19.md) 并批准按 `/teamwork` 团队流程实施（`L` 原地切锁保留原图 + `S` 晋升并切下一张双快捷流）。 | ✅ 已关闭 |
-| 2026-12-24 | **Gate 4（待 PO）** | `US-19` | `US-19` 第 1 轮独立 QA 审查为 `PASS`（[REV-19.md](reviews/REV-19.md)，`test_compare_dialog.py` 3/3、`test_ui_model.py` 2/2、`test_win_ui.py` 非剪贴板 9/9 全绿；0 Blocker / 0 Major）并已创建本地 commit（未 push），等待 PO 验收关闭与推送。 | ⏸️ 等待 PO 验收 |
+| 2026-12-26 | **Gate 4（v2 待 PO）** | `US-19` | `US-19 v2` 已按 PO 全部 6 条反馈完成修订并通过第 2 轮独立 QA 审查（[REV-19.md](reviews/REV-19.md): `PASS`，`7 passed` + 关联回归全绿，0 Blocker / 0 Major）并已创建本地 commit（未 push），等待 PO 实机复验关闭与推送。 | ⏸️ 等待 PO 验收 |
 
 ---
 
