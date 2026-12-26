@@ -11,6 +11,7 @@ import pytest
 from photo_recycle.config import (
     YOLO_MODEL_MIRROR_URL,
     YOLO_MODEL_URL,
+    get_yolo_model_filename,
     get_yolo_model_urls,
 )
 from photo_recycle.core import yolo_detector
@@ -250,3 +251,110 @@ def test_filter_bar_yolo_model_button_states_and_signal(
     bar.refresh_model_status(False)
     assert bar.btn_yolo_model.text() == "下载物体识别模型 (~12MB)"
     assert bar.btn_yolo_model.isEnabled()
+
+
+def test_yolo_model_variants_urls_and_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("PHOTO_RECYCLE_HF_ENDPOINT", raising=False)
+    assert get_yolo_model_filename("yolov8n") == "yolov8n.onnx"
+    assert get_yolo_model_filename("yolo11s") == "yolo11s.onnx"
+    assert get_yolo_model_filename("yolo11m") == "yolo11m.onnx"
+    assert get_yolo_model_filename("unknown-variant") == "yolov8n.onnx"
+
+    assert get_yolo_model_urls() == get_yolo_model_urls("yolov8n")
+    assert get_yolo_model_urls("unknown-variant") == get_yolo_model_urls("yolov8n")
+    assert get_yolo_model_urls("yolo11s") == [
+        "https://huggingface.co/deepghs/yolos/resolve/main/yolo11s/model.onnx",
+        "https://hf-mirror.com/deepghs/yolos/resolve/main/yolo11s/model.onnx",
+    ]
+    assert get_yolo_model_urls("yolo11m") == [
+        "https://huggingface.co/deepghs/yolos/resolve/main/yolo11m/model.onnx",
+        "https://hf-mirror.com/deepghs/yolos/resolve/main/yolo11m/model.onnx",
+    ]
+
+    monkeypatch.setenv("PHOTO_RECYCLE_HF_ENDPOINT", "https://mirror.example.test/")
+    assert get_yolo_model_urls("yolo11s") == [
+        "https://mirror.example.test/deepghs/yolos/resolve/main/yolo11s/model.onnx",
+        "https://huggingface.co/deepghs/yolos/resolve/main/yolo11s/model.onnx",
+        "https://hf-mirror.com/deepghs/yolos/resolve/main/yolo11s/model.onnx",
+    ]
+    assert get_yolo_model_urls("yolo11m")[0] == (
+        "https://mirror.example.test/deepghs/yolos/resolve/main/yolo11m/model.onnx"
+    )
+
+
+def test_yolo_detector_falls_back_to_available_variant_when_selected_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    monkeypatch.setattr(yolo_detector, "get_models_dir", lambda: models_dir)
+
+    v8_path = models_dir / "yolov8n.onnx"
+    s_path = models_dir / "yolo11s.onnx"
+    v8_path.write_bytes(b"v8")
+
+    detector = yolo_detector.YoloObjectDetector(variant="yolo11m")
+    assert detector.model_variant == "yolo11m"
+    assert detector._resolve_path() == v8_path
+
+    # Switching variant resets cached load state and resolves newly available higher variant.
+    detector._load_attempted = True
+    detector._session = object()
+    detector._active_provider = "CPUExecutionProvider"
+    s_path.write_bytes(b"11s")
+    detector.set_model_variant("yolo11s")
+    assert detector.model_variant == "yolo11s"
+    assert detector._load_attempted is False
+    assert detector._session is None
+    assert detector._active_provider == ""
+    assert detector._resolve_path() == s_path
+
+    # Explicit path always takes precedence over variant fallback.
+    explicit = tmp_path / "custom.onnx"
+    explicit_detector = yolo_detector.YoloObjectDetector(model_path=explicit, variant="yolo11m")
+    assert explicit_detector._resolve_path() == explicit
+
+    # Invalid variant normalizes to yolov8n.
+    detector.set_model_variant("not-a-variant")
+    assert detector.model_variant == "yolov8n"
+
+
+def test_filter_bar_yolo_variant_selector_updates_button_and_emits_signal(
+    qtbot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    (models_dir / "yolov8n.onnx").write_bytes(b"v8")
+    (models_dir / "yolo11s.onnx").write_bytes(b"11s")
+    monkeypatch.setenv("PHOTO_RECYCLE_MODEL_DIR", str(models_dir))
+
+    bar = FilterBar()
+    qtbot.addWidget(bar)
+    assert bar.selected_yolo_variant() == "yolov8n"
+    assert bar.btn_yolo_model.text() == "YOLO 模型: 已就绪"
+    assert not bar.btn_yolo_model.isEnabled()
+
+    emitted: list[str] = []
+    bar.yolo_variant_changed.connect(emitted.append)
+
+    idx_s = bar.combo_yolo_variant.findData("yolo11s")
+    idx_m = bar.combo_yolo_variant.findData("yolo11m")
+    idx_n = bar.combo_yolo_variant.findData("yolov8n")
+    assert idx_s >= 0 and idx_m >= 0 and idx_n >= 0
+
+    bar.combo_yolo_variant.setCurrentIndex(idx_s)
+    assert bar.selected_yolo_variant() == "yolo11s"
+    assert bar.btn_yolo_model.text() == "YOLO 模型: 已就绪"
+    assert not bar.btn_yolo_model.isEnabled()
+
+    bar.combo_yolo_variant.setCurrentIndex(idx_m)
+    assert bar.selected_yolo_variant() == "yolo11m"
+    assert bar.btn_yolo_model.text() == "下载 YOLO11m (~77MB)"
+    assert bar.btn_yolo_model.isEnabled()
+
+    bar.combo_yolo_variant.setCurrentIndex(idx_n)
+    assert bar.selected_yolo_variant() == "yolov8n"
+    assert bar.btn_yolo_model.text() == "YOLO 模型: 已就绪"
+    assert not bar.btn_yolo_model.isEnabled()
+
+    assert emitted == ["yolo11s", "yolo11m", "yolov8n"]

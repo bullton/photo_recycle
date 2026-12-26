@@ -59,15 +59,55 @@ ANALYSIS_MAX_DIM: int = 1024
 YOLO_MODEL_FILENAME: str = "yolov8n.onnx"
 YOLO_MODEL_URL: str = "https://huggingface.co/Kalray/yolov8/resolve/main/yolov8n.onnx"
 YOLO_MODEL_MIRROR_URL: str = "https://hf-mirror.com/Kalray/yolov8/resolve/main/yolov8n.onnx"
+YOLO_MODEL_VARIANTS: dict[str, dict[str, object]] = {
+    "yolov8n": {
+        "filename": "yolov8n.onnx",
+        "label": "YOLOv8n 轻量 (~12MB)",
+        "size_mb": 12,
+        "min_bytes": 1_000_000,
+        "hf_repo": "Kalray/yolov8",
+        "hf_path": "yolov8n.onnx",
+    },
+    "yolo11s": {
+        "filename": "yolo11s.onnx",
+        "label": "YOLO11s 高精 (~36MB)",
+        "size_mb": 36,
+        "min_bytes": 15_000_000,
+        "hf_repo": "deepghs/yolos",
+        "hf_path": "yolo11s/model.onnx",
+    },
+    "yolo11m": {
+        "filename": "yolo11m.onnx",
+        "label": "YOLO11m 旗舰 (~77MB)",
+        "size_mb": 77,
+        "min_bytes": 30_000_000,
+        "hf_repo": "deepghs/yolos",
+        "hf_path": "yolo11m/model.onnx",
+    },
+}
 
 
-def get_yolo_model_urls() -> list[str]:
-    """Return ordered, deduplicated candidate URLs for yolov8n.onnx."""
+def get_yolo_model_filename(variant: str = "yolov8n") -> str:
+    """Return local ONNX filename for the given YOLO variant (unknown falls back to yolov8n)."""
+    spec = YOLO_MODEL_VARIANTS.get(variant) or YOLO_MODEL_VARIANTS["yolov8n"]
+    return str(spec["filename"])
+
+
+def get_yolo_model_urls(variant: str = "yolov8n") -> list[str]:
+    """Return ordered, deduplicated candidate URLs for the requested YOLO variant."""
+    spec = YOLO_MODEL_VARIANTS.get(variant) or YOLO_MODEL_VARIANTS["yolov8n"]
+    hf_repo = str(spec["hf_repo"])
+    hf_path = str(spec["hf_path"])
     urls: list[str] = []
     endpoint = os.environ.get("PHOTO_RECYCLE_HF_ENDPOINT", "").strip()
     if endpoint:
-        urls.append(f"{endpoint.rstrip('/')}/Kalray/yolov8/resolve/main/yolov8n.onnx")
-    urls.extend([YOLO_MODEL_URL, YOLO_MODEL_MIRROR_URL])
+        urls.append(f"{endpoint.rstrip('/')}/{hf_repo}/resolve/main/{hf_path}")
+    urls.extend(
+        [
+            f"https://huggingface.co/{hf_repo}/resolve/main/{hf_path}",
+            f"https://hf-mirror.com/{hf_repo}/resolve/main/{hf_path}",
+        ]
+    )
 
     seen: set[str] = set()
     ordered: list[str] = []
@@ -325,3 +365,4 @@ class QualityThresholds:
     semantic_burst_cosine_min: float = 0.86
     # Plan B: YOLO ONNX subject focus detection
     enable_yolo_focus: bool = True
+    yolo_model_variant: str = "yolov8n"

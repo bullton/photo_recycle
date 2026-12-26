@@ -15,13 +15,20 @@ import numpy as np
 
 from photo_recycle.config import (
     YOLO_MODEL_FILENAME,
+    YOLO_MODEL_VARIANTS,
     get_models_dir,
+    get_yolo_model_filename,
     get_yolo_model_urls,
 )
 from photo_recycle.core.ai.ort_provider import create_ort_session
 from photo_recycle.core.win_fs import atomic_replace_safe, unlink_safe
 
 _DOWNLOAD_CHUNK_SIZE: int = 64 * 1024
+_FALLBACK_VARIANT_ORDER: tuple[str, ...] = ("yolo11m", "yolo11s", "yolov8n")
+
+
+def _normalize_variant(variant: str) -> str:
+    return variant if variant in YOLO_MODEL_VARIANTS else "yolov8n"
 
 COCO_ZH_LABELS: tuple[str, ...] = (
     "人物", "自行车", "汽车", "摩托车", "飞机", "公交车", "火车", "卡车", "船",
@@ -307,65 +314,89 @@ def download_yolo_model(
     dest_path: Path | None = None,
     url: str | None = None,
     *,
+    variant: str = "yolov8n",
     timeout: float = 20.0,
     progress_cb: Callable[[int, int], None] | None = None,
     cancel_event: threading.Event | None = None,
 ) -> Path:
-    """Download YOLOv8n ONNX atomically via mirror fallback with progress and cancellation."""
+    """Download the selected YOLO ONNX variant atomically via mirror fallback."""
+    norm_variant = _normalize_variant(variant)
+    spec = YOLO_MODEL_VARIANTS[norm_variant]
+    min_bytes = int(spec["min_bytes"])
+    filename = get_yolo_model_filename(norm_variant)
+
     if dest_path is None:
-        target = get_models_dir() / YOLO_MODEL_FILENAME
+        target = get_models_dir() / filename
     else:
         target = dest_path
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_suffix(".onnx.tmp")
 
-    candidates = [url] if url else get_yolo_model_urls()
-    last_error: Exception | None = None
-    for candidate in candidates:
-        _remove_tmp(tmp)
+    if url:
+        candidates = [url]
+    elif norm_variant == "yolov8n":
         try:
-            _download_to_tmp(
-                candidate,
-                tmp,
-                timeout=timeout,
-                progress_cb=progress_cb,
-                cancel_event=cancel_event,
-            )
-            if not tmp.exists() or tmp.stat().st_size < 1_000_000:
-                raise RuntimeError(f"Downloaded YOLO model looks invalid: {tmp}")
-        except RuntimeError as exc:
+            candidates = get_yolo_model_urls(norm_variant)
+        except TypeError:
+            candidates = get_yolo_model_urls()
+    else:
+        candidates = get_yolo_model_urls(norm_variant)
+    last_error: Exception | None = None
+    try:
+        for candidate in candidates:
             _remove_tmp(tmp)
-            if str(exc) == "YOLO model download cancelled":
-                raise
-            last_error = exc
-            continue
-        except Exception as exc:  # noqa: BLE001 - network/protocol errors trigger fallback
-            _remove_tmp(tmp)
-            last_error = exc
-            continue
-
-        atomic_replace_safe(tmp, target)
-        if _DEFAULT_DETECTOR is not None:
-            default_path = get_models_dir() / YOLO_MODEL_FILENAME
             try:
-                is_default_target = target.resolve() == default_path.resolve()
-            except OSError:
-                is_default_target = False
-            if is_default_target:
-                _DEFAULT_DETECTOR.reset_load_state()
-        return target
+                _download_to_tmp(
+                    candidate,
+                    tmp,
+                    timeout=timeout,
+                    progress_cb=progress_cb,
+                    cancel_event=cancel_event,
+                )
+                if not tmp.exists() or tmp.stat().st_size < min_bytes:
+                    raise RuntimeError(f"Downloaded YOLO model looks invalid: {tmp}")
+            except RuntimeError as exc:
+                _remove_tmp(tmp)
+                if str(exc) == "YOLO model download cancelled":
+                    raise
+                last_error = exc
+                continue
+            except Exception as exc:  # noqa: BLE001 - network/protocol errors trigger fallback
+                _remove_tmp(tmp)
+                last_error = exc
+                continue
 
-    _remove_tmp(tmp)
+            atomic_replace_safe(tmp, target)
+            if _DEFAULT_DETECTOR is not None:
+                paths_to_check = [get_models_dir() / filename]
+                resolve_fn = getattr(_DEFAULT_DETECTOR, "_resolve_path", None)
+                if callable(resolve_fn):
+                    paths_to_check.append(resolve_fn())
+                is_default_target = False
+                for ref_path in paths_to_check:
+                    try:
+                        if target.resolve() == ref_path.resolve():
+                            is_default_target = True
+                            break
+                    except OSError:
+                        continue
+                if is_default_target:
+                    _DEFAULT_DETECTOR.reset_load_state()
+            return target
+    finally:
+        _remove_tmp(tmp)
+
     if last_error is not None:
         raise RuntimeError(f"Failed to download YOLO model: {last_error}") from last_error
     raise RuntimeError("Failed to download YOLO model: no candidate URLs available")
 
 
 class YoloObjectDetector:
-    """Lazy, thread-safe YOLOv8n ONNX object detector."""
+    """Lazy, thread-safe YOLO ONNX object detector with variant switching and fallback."""
 
-    def __init__(self, model_path: Path | None = None) -> None:
+    def __init__(self, model_path: Path | None = None, *, variant: str = "yolov8n") -> None:
         self._explicit_path = model_path
+        self._variant = _normalize_variant(variant)
         self._lock = threading.Lock()
         self._infer_lock = threading.Lock()
         self._session = None
@@ -375,8 +406,34 @@ class YoloObjectDetector:
         self._input_w: int = 640
         self._load_attempted = False
 
+    @property
+    def model_variant(self) -> str:
+        """Return currently configured YOLO model variant key."""
+        return self._variant
+
+    def set_model_variant(self, variant: str) -> None:
+        """Switch target variant (invalid falls back to 'yolov8n') and reset session if changed."""
+        normalized = _normalize_variant(variant)
+        with self._lock:
+            if normalized == self._variant:
+                return
+            self._variant = normalized
+            self._session = None
+            self._active_provider = ""
+            self._load_attempted = False
+
     def _resolve_path(self) -> Path:
-        return self._explicit_path if self._explicit_path is not None else (get_models_dir() / YOLO_MODEL_FILENAME)
+        if self._explicit_path is not None:
+            return self._explicit_path
+        models_dir = get_models_dir()
+        preferred = models_dir / get_yolo_model_filename(self._variant)
+        if preferred.is_file():
+            return preferred
+        for fallback_variant in _FALLBACK_VARIANT_ORDER:
+            candidate = models_dir / get_yolo_model_filename(fallback_variant)
+            if candidate.is_file():
+                return candidate
+        return preferred
 
     def _ensure_loaded(self) -> bool:
         if self._session is not None:

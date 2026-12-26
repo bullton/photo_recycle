@@ -25,9 +25,11 @@ from photo_recycle.config import (
     BIRD_EYE_MODEL_FILENAME,
     SALIENCY_MODEL_FILENAME,
     YOLO_MODEL_FILENAME,
+    YOLO_MODEL_VARIANTS,
     YUNET_MODEL_FILENAME,
     QualityThresholds,
     get_models_dir,
+    get_yolo_model_filename,
 )
 from photo_recycle.core.ai import get_ai_backend_label, is_ai_backend_available
 from photo_recycle.core.vision_ai import is_vision_available
@@ -55,6 +57,7 @@ class FilterBar(QWidget):
     cleanup_requested = Signal()
     cleanup_non_kept_requested = Signal()
     download_model_requested = Signal()
+    yolo_variant_changed = Signal(str)
     download_face_model_requested = Signal()
     download_bird_eye_model_requested = Signal()
     download_animal_eye_model_requested = Signal()
@@ -341,8 +344,17 @@ class FilterBar(QWidget):
         model_row.setSpacing(8)
         model_row.addWidget(QLabel("AI 模型:"))
 
+        self.combo_yolo_variant = QComboBox()
+        self.combo_yolo_variant.setToolTip(
+            "选择物体检测模型精度档位；若所选高精模型未下载，推理时自动回退至已下载模型"
+        )
+        for key, spec in YOLO_MODEL_VARIANTS.items():
+            self.combo_yolo_variant.addItem(str(spec["label"]), key)
+        self.combo_yolo_variant.currentIndexChanged.connect(self._on_yolo_variant_combo_changed)
+        model_row.addWidget(self.combo_yolo_variant)
+
         self.btn_yolo_model = QPushButton()
-        self.btn_yolo_model.setToolTip("下载 YOLOv8n ONNX 物体识别模型（约 12MB），用于主体焦点检测")
+        self.btn_yolo_model.setToolTip("下载所选 YOLO ONNX 物体识别模型，用于主体焦点检测")
         self.btn_yolo_model.clicked.connect(self.download_model_requested)
         model_row.addWidget(self.btn_yolo_model)
 
@@ -432,6 +444,17 @@ class FilterBar(QWidget):
         self.threshold_panel.setVisible(checked)
         self.btn_toggle_sliders.setText("设置与阈值 ▴" if checked else "设置与阈值 ▾")
 
+    def selected_yolo_variant(self) -> str:
+        """Return currently selected YOLO model variant key."""
+        val = self.combo_yolo_variant.currentData()
+        return str(val) if val in YOLO_MODEL_VARIANTS else "yolov8n"
+
+    def _on_yolo_variant_combo_changed(self) -> None:
+        variant = self.selected_yolo_variant()
+        available = (get_models_dir() / get_yolo_model_filename(variant)).is_file()
+        self.refresh_model_status(available, variant=variant)
+        self.yolo_variant_changed.emit(variant)
+
     def refresh_model_status(
         self,
         available: bool,
@@ -439,6 +462,7 @@ class FilterBar(QWidget):
         *,
         downloading: bool = False,
         progress_pct: int | None = None,
+        variant: str | None = None,
     ) -> None:
         """Update the YOLO model button text and enabled state."""
         if downloading:
@@ -451,7 +475,13 @@ class FilterBar(QWidget):
             self.btn_yolo_model.setText(text)
             self.btn_yolo_model.setEnabled(False)
             return
-        self.btn_yolo_model.setText("下载物体识别模型 (~12MB)")
+        active_variant = variant if variant in YOLO_MODEL_VARIANTS else "yolov8n"
+        if active_variant == "yolo11s":
+            self.btn_yolo_model.setText("下载 YOLO11s (~36MB)")
+        elif active_variant == "yolo11m":
+            self.btn_yolo_model.setText("下载 YOLO11m (~77MB)")
+        else:
+            self.btn_yolo_model.setText("下载物体识别模型 (~12MB)")
         self.btn_yolo_model.setEnabled(True)
 
     def refresh_face_model_status(

@@ -1,6 +1,6 @@
 # PhotoRecycle Sprint 任务看板（Sprint Board）
 
-> **当前阶段**：`v0.2.0` 已发布；**Sprint 4（v0.3.0）** 串行推进中：`US-23`（`PO Acceptance` `a8f688c`）──▶ `US-24`（`PO Acceptance`）──▶ `US-25`（`Spec Ready`）──▶ `US-26`
+> **当前阶段**：`v0.2.0` 已发布；**Sprint 4（v0.3.0）** 串行推进中：`US-23`（`PO Acceptance` `a8f688c`）──▶ `US-24`（`PO Acceptance` `e2ddf5a`）──▶ `US-25`（`PO Acceptance`）──▶ `US-26`（`Spec Ready`）
 > **参考规划文档**：[V0_3_0_PLAN.md](../docs/V0_3_0_PLAN.md)（v0.3.0 总规划）、[WINDOWS_ADAPTATION_PLAN.md](../docs/WINDOWS_ADAPTATION_PLAN.md)（M0–M4 已完成）、[PRODUCT_ROADMAP.md](../docs/PRODUCT_ROADMAP.md)  
 > **流程规范真相源**：[rules.md](rules.md)
 
@@ -126,7 +126,7 @@ US-16 (人眼 + 通用主体合焦) ──▶ US-17 (鸟眼 + 动物眼 ONNX)
 | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
 | `US-23` | 主体排序引入合焦锐度加权、Top-K 眼部顺延与漏检局部二次检测 | P0 | PO (auto-committed) | `PO Acceptance` | 0 | [US-23.md](specs/US-23.md) | [REV-23.md](reviews/REV-23.md) | v0.3.0 Step 1；3 文件；第 1 轮 QA `PASS`（`25 passed`，零缺陷），已本地 `auto-committed` 待 Gate 4 |
 | `US-24` | 接入 `U²-Net-P` 深度显著性前景分割与像素级掩码合焦（整理模型管理行） | P0 | PO (auto-committed) | `PO Acceptance` | 0 | [US-24.md](specs/US-24.md) | [REV-24.md](reviews/REV-24.md) | v0.3.0 Step 2；6 小文件；第 1 轮 QA `PASS`（`32 passed`，0 Blocker/0 Major），已本地 `auto-committed` 待 Gate 4 |
-| `US-25` | 支持物体检测模型三档切换（`YOLOv8n` / `YOLO11s` / `YOLO11m`）与自动回退 | P1 | Tech Lead → Developer | `Spec Ready` | 0 | [US-25.md](specs/US-25.md) | - | v0.3.0 Step 3；5 文件；依赖 `US-24`；PO 已批准，12MB / 36MB / 77MB 三档按需下载 |
+| `US-25` | 支持物体检测模型三档切换（`YOLOv8n` / `YOLO11s` / `YOLO11m`）与自动回退 | P1 | PO (auto-committed) | `PO Acceptance` | 0 | [US-25.md](specs/US-25.md) | [REV-25.md](reviews/REV-25.md) | v0.3.0 Step 3；5 文件；第 1 轮 QA `PASS`（`33 passed`，0 Blocker/0 Major），已本地 `auto-committed` 待 Gate 4 |
 | `US-26` | Inspector/独立检视窗全分辨率原图二次焦点精修与 `v0.3.0` 版本收官 | P1 | Tech Lead → Developer | `Spec Ready` | 0 | [US-26.md](specs/US-26.md) | - | v0.3.0 Step 4；5 文件；依赖 `US-23`~`US-25`；PO 已批准，2048px 限幅严格升级 + `0.3.0` 版本号 |
 
 ### Sprint 4（v0.3.0）严格串行执行依赖链

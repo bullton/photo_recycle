@@ -33,6 +33,7 @@ from photo_recycle.config import (
     YUNET_MODEL_FILENAME,
     QualityThresholds,
     get_models_dir,
+    get_yolo_model_filename,
 )
 from photo_recycle.core.ai.animal_eye import download_animal_eye_model, download_bird_eye_model
 from photo_recycle.core.ai.onnx_face import download_yunet_model
@@ -43,7 +44,7 @@ from photo_recycle.core.rating_writer import write_star_rating
 from photo_recycle.core.scanner import PhotoScanner, ScanProgress
 from photo_recycle.core.vision_ai import is_vision_available
 from photo_recycle.core.win_fs import normalize_path_key, to_fs_path
-from photo_recycle.core.yolo_detector import download_yolo_model
+from photo_recycle.core.yolo_detector import download_yolo_model, get_yolo_detector
 from photo_recycle.models.types import FilterCriteria, PhotoRecord, ReviewStatus
 from photo_recycle.storage.database import PhotoDatabase
 from photo_recycle.storage.portable_index import (
@@ -144,11 +145,13 @@ class _ModelDownloadWorker(QObject):
         cancel_event: threading.Event,
         *,
         mode: str = "yolo",
+        variant: str = "yolov8n",
     ) -> None:
         super().__init__()
         self.dest_path = dest_path
         self.cancel_event = cancel_event
         self.mode = mode
+        self.variant = variant
 
     def run(self) -> None:
         try:
@@ -182,6 +185,7 @@ class _ModelDownloadWorker(QObject):
             else:
                 path = download_yolo_model(
                     self.dest_path,
+                    variant=self.variant,
                     timeout=10.0,
                     cancel_event=self.cancel_event,
                     progress_cb=lambda downloaded, total: self.progress.emit(downloaded, total),
@@ -231,6 +235,7 @@ class MainWindow(QMainWindow):
         self._model_worker: _ModelDownloadWorker | None = None
         self._model_cancel_event: threading.Event | None = None
         self._model_mode: str = "yolo"
+        self._model_yolo_variant: str = "yolov8n"
         self._compare_dialog: PhotoCompareDialog | None = None
         self._inspect_dialog: PhotoInspectDialog | None = None
         self._inspect_layout_mode: LayoutMode = "focus_dominant"
@@ -280,6 +285,7 @@ class MainWindow(QMainWindow):
         self.filter_bar.cleanup_requested.connect(self._on_open_cleanup_dialog)
         self.filter_bar.cleanup_non_kept_requested.connect(self._on_open_cleanup_non_kept_dialog)
         self.filter_bar.download_model_requested.connect(self._on_download_model_requested)
+        self.filter_bar.yolo_variant_changed.connect(self._on_yolo_variant_changed)
         self.filter_bar.download_face_model_requested.connect(
             self._on_download_face_model_requested
         )
@@ -845,14 +851,25 @@ class MainWindow(QMainWindow):
             self.filter_bar.progress_bar.setRange(0, 0)
             self.filter_bar.lbl_scan_status.setText(f"{prefix}正在聚类连拍与重复照片…")
 
+    def _on_yolo_variant_changed(self, variant: str) -> None:
+        get_yolo_detector().set_model_variant(variant)
+        available = (get_models_dir() / get_yolo_model_filename(variant)).is_file()
+        self.filter_bar.refresh_model_status(available, variant=variant)
+
     def _on_download_model_requested(self) -> None:
         if self._model_thread is not None and self._model_thread.isRunning():
             return
-        dest = get_models_dir() / YOLO_MODEL_FILENAME
+        variant = self.filter_bar.selected_yolo_variant()
+        dest = get_models_dir() / get_yolo_model_filename(variant)
         if dest.is_file():
-            self.filter_bar.refresh_model_status(True)
+            self.filter_bar.refresh_model_status(True, variant=variant)
             return
-        self._start_model_download("yolo", dest, "正在下载物体识别模型…")
+        self._start_model_download(
+            "yolo",
+            dest,
+            f"正在下载 {variant.upper()} 物体识别模型…",
+            variant=variant,
+        )
 
     def _on_download_face_model_requested(self) -> None:
         if self._model_thread is not None and self._model_thread.isRunning():
@@ -891,14 +908,24 @@ class MainWindow(QMainWindow):
             return
         self._start_model_download("saliency", dest, "正在下载通用主体模型…")
 
-    def _start_model_download(self, mode: str, dest: Path, status_text: str) -> None:
+    def _start_model_download(
+        self,
+        mode: str,
+        dest: Path,
+        status_text: str,
+        *,
+        variant: str = "yolov8n",
+    ) -> None:
         self._model_mode = mode
+        if mode == "yolo":
+            self._model_yolo_variant = variant
         self._model_cancel_event = threading.Event()
         self._model_thread = QThread(self)
         self._model_worker = _ModelDownloadWorker(
             dest,
             self._model_cancel_event,
             mode=mode,
+            variant=variant,
         )
         self._model_worker.moveToThread(self._model_thread)
 
@@ -964,7 +991,9 @@ class MainWindow(QMainWindow):
             self.filter_bar.refresh_saliency_model_status(True)
             self.statusBar().showMessage("通用主体模型下载完成，已可立即使用", 5000)
             return
-        self.filter_bar.refresh_model_status(True)
+        selected_variant = self.filter_bar.selected_yolo_variant()
+        selected_avail = (get_models_dir() / get_yolo_model_filename(selected_variant)).is_file()
+        self.filter_bar.refresh_model_status(selected_avail, variant=selected_variant)
         self.filter_bar.refresh_face_model_status(
             (get_models_dir() / YUNET_MODEL_FILENAME).is_file()
         )
@@ -988,7 +1017,9 @@ class MainWindow(QMainWindow):
             self.filter_bar.refresh_saliency_model_status(False)
             self.statusBar().showMessage("通用主体模型下载失败", 5000)
         else:
-            self.filter_bar.refresh_model_status(False)
+            selected_variant = self.filter_bar.selected_yolo_variant()
+            selected_avail = (get_models_dir() / get_yolo_model_filename(selected_variant)).is_file()
+            self.filter_bar.refresh_model_status(selected_avail, variant=selected_variant)
             self.statusBar().showMessage("物体识别模型下载失败", 5000)
         if message and not message.endswith("download cancelled"):
             QMessageBox.warning(self, "模型下载失败", message)
