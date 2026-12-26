@@ -1,63 +1,169 @@
-# PhotoRecycle
+<p align="center">
+  <img src="assets/icon.png" alt="PhotoRecycle" width="96">
+</p>
+<h1 align="center">PhotoRecycle</h1>
+<p align="center"><strong>AI 眼部对焦看细节，双图锁定挑连拍，联动安全清废片。</strong></p>
+<p align="center"><strong>macOS &amp; Windows</strong>　·　Python 3.12 + PySide6　·　本地硬盘 &amp; SMB / NAS 数 TB 图库</p>
+<p align="center">
+  <a href="#第一次使用"><strong>快速开始</strong></a>
+  　·　<a href="#从一组连拍中挑出清晰的一张">连拍双图选片</a>
+  　·　<a href="#多引擎-ai-对焦与画质识别">AI 对焦引擎</a>
+  　·　<a href="#常见设置与进阶用法">常见问题与快捷键</a>
+  　·　<a href="docs/PRODUCT_ROADMAP.md">产品路线图</a>
+</p>
 
-基于 Python 3.12 + PySide6 的数 TB 级海量照片垃圾挑选与安全清理桌面应用，支持 **macOS 与 Windows**，专为本地硬盘与 SMB/NAS 网络共享图库优化。
+![PhotoRecycle 主界面：左侧懒加载目录树与三态星标、中间虚拟化评分网格、右侧 100% 鸟眼 AI 焦点细节框与直方图](docs/screenshots/main-window.png)
 
 ## 核心特性
 
-- **极速 RAW 与全格式支持**：支持 `.jpg/.jpeg/.png/.webp/.tif/.bmp`、`.heic/.heif/.avif` 以及主流相机 RAW（`.cr2/.cr3/.crw/.nef/.nrw/.arw/.sr2/.srf/.raf/.orf/.rw2/.dng/.rwl/.pef/.3fr/.iiq/.srw/.x3f`）。优先提取 RAW 内嵌高清预览；Windows 下自动兼容中文/Unicode 路径读取 RAW。
-- **双预览 + A+B 四级智能焦点识别**：
-  - 右侧上方为整图自适应预览（带青色焦点框，点击可任意定位），下方为 **100% 细节框**（支持 **`50%` / `100%` / `200%`** 一键切换及 **`回焦点`**）。
-  - 融合 **macOS Apple Vision（人眼瞳孔 / 宠物 / 前景显著性）** 与 **跨平台 YOLOv8n ONNX（鸟、飞机、汽车、船、猫、狗等 COCO 80 类常见物体）** + 框内拉普拉斯锐度精定位，Windows 上无 Apple Vision 时自动无缝使用 YOLO + OpenCV 锐度识别。
-- **左侧懒加载文件夹树 + 三态星标 + 多选批量分析**：
-  - 选择根目录仅加载目录结构不全盘扫描；点击左侧文件夹默认只看当前层（勾选「包含子目录」才递归）。
-  - 文件夹状态图标：**绿星**（全部完成）、**半绿半红星**（仍有未分析子目录）、**无星**（未分析）。
-  - 支持 **`Shift` / `Cmd(Mac)·Ctrl(Win)` 多选文件夹** 后点击「批量分析选中」排队增量分析（含子目录自动去重）。
-- **多选挑片 & 独立 PK 对比窗口**：
-  - 照片网格支持 **`Shift + 单击/方向键`** 线性连续多选、**`Cmd/Ctrl + 单击`** 点选切换、**`Cmd/Ctrl + A`** 全选。
-  - 选中 ≥2 张照片时按 **`C`**、右键或点击 **`PK 对比 (N张)`** 弹出独立对比窗口：左侧固定基线（支持双击/右键或按 `S` 设为新基线），右侧动态 PK 并实时显示质量分/锐度差值，支持同步缩放平移、对齐焦点 100%、待删并下一张及「仅保留基线，其余待删」。
-- **跨电脑免重扫便携索引 + 程序目录存储**：
-  - 运行数据（SQLite 索引、WebP 缩略图缓存、ONNX 模型）默认存放在程序目录下的 **`data/`**（不污染用户 AppData）。
-  - 纯分析数据（**无缩略图、无绝对路径**，仅存相对路径及画质/焦点/星标/保留待删标记）自动同步至照片根目录的 **`_PhotoRecycle_Data/index.json.gz`**；换电脑（含 Mac ↔ Windows 或不同盘符）打开即刻恢复全部记录，缩略图按需后台懒生成。
-- **SMB 友好与安全两阶段清理**：
-  - 自动识别 macOS `smbfs/nfs/afpfs` 以及 Windows UNC（`\\server\share`）和映射网络盘（`DRIVE_REMOTE`），低并发限流不卡死。
-  - 支持「清理已标记废片」与正向选片「清理所有非保留」（可选系统回收站 / 同卷隔离区 `_PhotoRecycle_Trash` / 永久删除）；删除 RAW 严格联动同名 `.xmp` 及可选 `RAW+JPG` 配对。
+- **双图锁定「打擂台」挑连拍**　不选或单选照片直接按 <kbd>C</kbd> 即按当前排序载入双图对比；支持左右任意一侧原地锁定（<kbd>L</kbd>），「下一张」单调前进不回退、到末尾不循环，切锁时自动将未保留的旧锁定图标为待删，并严格保持加载前的既有标记状态。
+- **人眼 / 鸟眼 / 动物眼 AI 自动 100% 居中**　右侧双预览区上方显示青色焦点框，下方自动定位到 100% 焦点特写（支持 `50%` / `100%` / `200%` 与「回焦点」）。融合 macOS Apple Vision 与跨平台 ONNX（YuNet 人脸人眼、CUB-200 鸟眼、RTMPose AP-10K 动物眼、YOLOv8n 80 类主体）+ 拉普拉斯锐度精定位。
+- **跨平台原生体验与 GPU 加速**　Windows 上启用 DWM 原生暗色标题栏、Fusion 深色调色板、96 DPI 像素级防溢出徽章、长路径（`\\?\`）与文件锁退避重试、右键在资源管理器/访达中显示及拖放文件夹打开；ONNX Runtime 自动按 `CUDA → DirectML → CoreML → CPU` 路由加速。
+- **极速 RAW 解码与跨电脑免重扫便携索引**　原生支持 18 种相机 RAW 及 HEIC / AVIF / JPG；分析结果（仅相对路径与画质、焦点、星级、保留/待删标记，**不含缩略图与绝对路径**）自动同步至照片根目录 `_PhotoRecycle_Data/index.json.gz`，Mac ↔ Windows 换机秒级恢复记录。
+- **SMB / NAS 友好与安全两阶段清理**　自动识别网络共享卷与可移动存储（SD 卡/U 盘禁用系统回收站避免误删），提供同卷隔离区 `_PhotoRecycle_Trash`（瞬间原子移动、随时一键恢复或彻底清空）；删除 RAW 严格联动同名 `.xmp` 与可选 `RAW + JPG` 配对。
 
-后续跨平台开源 AI 引擎（MobileCLIP / pyiqa / ONNX 人脸闭眼）规划见 [产品路线图](docs/PRODUCT_ROADMAP.md)。
+## 第一次使用
 
-## 安装与运行
+1. **安装运行环境**　确保本机已安装 [`uv`](https://docs.astral.sh/uv/)（会自动拉取 Python 3.12 环境）。
+2. **启动 PhotoRecycle**　按下方对应平台命令同步依赖并启动；Windows 也可直接运行自带 PowerShell 脚本。
+3. **打开照片目录开始挑片**　将文件夹直接拖进主窗口，或点击左上角「选择目录…」。左侧目录树默认**懒加载**（不触发全盘扫描），点击目录查看当前层，按需勾选「包含子目录」或按住 <kbd>Shift</kbd> / <kbd>⌘</kbd>(<kbd>Ctrl</kbd>) 多选多个目录点击「批量分析选中」。
 
 ### macOS
 
 ```bash
 uv sync --python 3.12
-uv run --python 3.12 python -m photo_recycle.core.yolo_detector   # 首次下载 yolov8n.onnx (~12MB) 到 data/models/
 uv run --python 3.12 photo-recycle
 ```
 
-### Windows (PowerShell)
+### Windows（PowerShell 5.1）
+
+```powershell
+# 一键初始化环境并跑通基线自检
+powershell -ExecutionPolicy Bypass -File scripts/setup_windows.ps1
+
+# 启动应用
+powershell -ExecutionPolicy Bypass -File scripts/run_windows.ps1
+```
+
+也可以直接通过 `uv` 启动：
 
 ```powershell
 uv sync --python 3.12
-uv run --python 3.12 python -m photo_recycle.core.yolo_detector   # 首次下载 yolov8n.onnx (~12MB) 到 data\models\
 uv run --python 3.12 photo-recycle
 ```
 
-*(若在 Windows 离线环境或无需物体识别，跳过模型下载即可正常运行，软件会自动退回 OpenCV 锐度焦点检测。)*
+<details>
+<summary><strong>可选：开启 Windows GPU 加速（DirectML / CUDA）与按需下载 AI 模型</strong></summary>
 
-## 常用快捷键
-
-- `← / → / ↑ / ↓`：切换照片（按住 `Shift` 连续多选）
-- `Shift + 单击` / `Cmd(Mac)·Ctrl(Win) + 单击`：照片或文件夹多选
-- `Cmd/Ctrl + A`：全选当前列表照片
-- `X`：标为待删（多选时批量生效）
-- `P`：标为保留（多选时批量生效）
-- `U`：重置为未审阅
-- `Space`：在右侧细节框切换 `100%` / `200%`
-- `C`：打开多选 **PK 对比窗口**（单选连拍时打开连拍对比）
-- `Cmd + Backspace`（macOS）/ `Ctrl + Backspace`（Windows）：打开二次确认清理窗口
-
-## 测试
+应用内置**离线零阻塞降级**：不下载任何模型也可立即运行（自动使用 OpenCV 锐度峰值定位焦点；macOS 上原生启用 Apple Vision）。如需在 Windows / macOS 上进一步启用物体、人眼、鸟眼或动物眼 AI 对焦，可在界面右上角「设置与阈值」内一键下载模型，或通过命令行提前下载至 `data/models/`（内置 HuggingFace / GitHub 镜像自动回退）：
 
 ```bash
+# 下载 YOLOv8n 通用主体检测模型 (~12 MB)
+uv run --python 3.12 python -m photo_recycle.core.yolo_detector
+```
+
+如需在 Windows 上使用 NVIDIA / AMD / Intel GPU 加速 ONNX 推理（注意 `onnxruntime`、`onnxruntime-directml`、`onnxruntime-gpu` 三者互斥，按硬件二选一）：
+
+```powershell
+# AMD / Intel / 任意 DX12 显卡（DirectML）
+uv sync --python 3.12 --extra win-dml
+
+# NVIDIA 显卡（CUDA）
+uv sync --python 3.12 --extra win-cuda
+```
+
+可通过环境变量 `PHOTO_RECYCLE_ORT_PROVIDER=cpu`（或 `dml` / `cuda`）手动指定推理后端。
+
+</details>
+
+## 从一组连拍中挑出清晰的一张
+
+![双图锁定连拍对比：左侧金色锁定已保留锐利原片，右侧蓝色对比失焦图并实时显示质量与锐度差值](docs/screenshots/dual-compare.png)
+
+在主界面中**不选照片**（从第 1 张开始）或**单选任意 1 张**（从该张开始），点击「连拍对比 (C)」或按 <kbd>C</kbd>，即可按当前排序标准载入双图锁定对比窗口；若需仅比对特定几张，先用 <kbd>Shift</kbd> / <kbd>⌘</kbd>(<kbd>Ctrl</kbd>) 多选 `≥ 2` 张再按 <kbd>C</kbd>。
+
+| 界面区域 | 操作 | 提示 |
+| :--- | :--- | :--- |
+| **顶部工具栏** | 点「对齐焦点 100%」或按 <kbd>Space</kbd> 切换适应 / 100% | 默认勾选「同步缩放/平移」，滚轮与拖拽左右严格联动 |
+| **左侧 / 右侧锁定** | 点未锁定侧「锁定此图」或按 <kbd>L</kbd> 原地切换锁定 | 遇更清晰的图直接原地切锁不跳位；若旧锁图未标「保留」，自动标为「待删」 |
+| **切换候选与回看** | 按 <kbd>→</kbd> 进下一张，或按 <kbd>X</kbd>「待删并下一张」 | 进度单调前进、到最后一张停止不循环；已浏览图仅通过 <kbd>←</kbd> 回退或鼠标点选底部胶片条查看 |
+| **保留与批量清理** | 按 <kbd>1</kbd> 保留左图、<kbd>2</kbd> 保留右图；或点右上角「仅保留锁定图，其余待删」 | 顶部状态徽章与底部胶片条实时以绿/红着色，同步回写主窗口网格与数据库 |
+
+> [!IMPORTANT]
+> **标记不会立刻删文件，真正清理均需二次确认。**
+> 点击主界面右上角「清理待删」或「更多清理 → 清理所有非保留」会先生成完整联动清单（含同名 `.xmp` 及可选配对 `RAW + JPG`）。对于 **SMB / NAS 网络卷** 或 **SD 卡 / U 盘**，系统回收站不可用，推荐使用默认的 **同卷隔离区（`_PhotoRecycle_Trash`）**——同卷原子移动瞬间完成，随时可在隔离区管理中一键恢复或彻底清空。
+
+## 多引擎 AI 对焦与画质识别
+
+PhotoRecycle 采用 4 级级联焦点识别与多维度画质评分（分块 Top-K 锐度、高 ISO 自适应去噪、安全快门风险、曝光直方图与 dHash/pHash 连拍聚类），在 macOS 与 Windows 上均能准确把 100% 细节框对准拍摄主体：
+
+| 优先级 | 识别能力 | macOS 后端 | Windows 后端 | 说明 |
+| :---: | :--- | :--- | :--- | :--- |
+| **1** | **人像 / 人眼 / 闭眼** | Apple Vision（Neural Engine） | YuNet ONNX（~230 KB，支持一键下载） | 优先对准瞳孔；检测多人闭眼与面部失焦 |
+| **2** | **鸟眼 / 常见动物眼** | CUB-200 鸟眼 / RTMPose AP-10K ONNX | CUB-200 鸟眼 / RTMPose AP-10K ONNX | 结合主体检测框精定位鸟类与猫狗等动物眼部 |
+| **3** | **通用主体检测** | YOLOv8n ONNX（COCO 80 类） | YOLOv8n ONNX（COCO 80 类） | 覆盖飞鸟、飞机、汽车、宠物等主体 + 框内合焦平面精修 |
+| **4** | **兜底合焦定位** | OpenCV 分块拉普拉斯锐度峰值 | OpenCV 分块拉普拉斯锐度峰值 | 离线或无模型时零依赖兜底，永不阻塞启动 |
+
+## 常见设置与进阶用法
+
+<details>
+<summary><strong>换一台电脑（例如 Mac 挑一半换到 Windows 继续）需要重新扫描吗？</strong></summary>
+
+不需要。PhotoRecycle 的运行期缓存（SQLite `photo_recycle.db`、分片 WebP 缩略图、ONNX 模型）默认存放在程序目录 `data/` 下（若安装目录只读则自动降级至用户缓存目录，也支持环境变量 `PHOTO_RECYCLE_CACHE_DIR` / `PHOTO_RECYCLE_MODEL_DIR` 覆盖）。
+
+与此同时，纯分析元数据与审阅标记会自动以 POSIX 相对路径写入照片根目录下的 `_PhotoRecycle_Data/index.json.gz`（体积很小，不写入缩略图或本机绝对路径）。换电脑或更换盘符打开同一图库时，应用自动导入全部历史分析与保留/待删状态，缩略图按需在后台懒生成。
+
+</details>
+
+<details>
+<summary><strong>如何强制重新分析已经扫描过的文件夹（例如刚下载完 AI 模型后）？</strong></summary>
+
+在左侧文件夹树中右键目标文件夹（或先多选多个文件夹），选择「强制重新分析」即可忽略文件未变更缓存，使用最新阈值与 AI 引擎重新计算画质与焦点，同时**完整保留您已标记的「保留 / 待删」审阅状态**。
+
+</details>
+
+<details>
+<summary><strong>支持哪些相机 RAW、图片与旁车格式？</strong></summary>
+
+- **相机 RAW（18 种）**：`.cr2`、`.cr3`、`.crw`、`.nef`、`.nrw`、`.arw`、`.sr2`、`.srf`、`.raf`、`.orf`、`.rw2`、`.dng`、`.rwl`、`.pef`、`.3fr`、`.iiq`、`.srw`、`.x3f`（优先极速提取内嵌高清预览，100% 细节框与对比窗口按需解码全分辨率；Windows 下兼容中文与超长路径读取 RAW）。
+- **常见位图与现代格式**：`.jpg`、`.jpeg`、`.png`、`.webp`、`.tif`、`.tiff`、`.bmp`、`.heic`、`.heif`、`.avif`。
+- **旁车与星级**：自动读取 EXIF / XMP 原片星级；清理与隔离严格联动同名 `.xmp`，并可勾选联动同名 `RAW + JPG`。
+
+</details>
+
+<details>
+<summary><strong>完整快捷键速查表</strong></summary>
+
+#### 主窗口
+
+| 快捷键 | 功能 |
+| :--- | :--- |
+| <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | 切换照片（按住 <kbd>Shift</kbd> 连续多选） |
+| <kbd>Shift</kbd> + 单击 / <kbd>⌘</kbd>(<kbd>Ctrl</kbd>) + 单击 | 照片网格或文件夹树多选 |
+| <kbd>⌘</kbd>(<kbd>Ctrl</kbd>) + <kbd>A</kbd> | 全选当前列表照片 |
+| <kbd>P</kbd> / <kbd>X</kbd> / <kbd>U</kbd> | 标为保留 / 标为待删 / 重置为未审阅（支持批量） |
+| <kbd>Space</kbd> | 右侧细节框切换 `100%` / `200%` |
+| <kbd>C</kbd> | 打开双图锁定对比（0 选 / 单选载入当前排序列表；多选 `≥ 2` 张仅对比选中集） |
+| <kbd>⌘</kbd> + <kbd>Backspace</kbd> / <kbd>Ctrl</kbd> + <kbd>Backspace</kbd> | 打开二次确认清理窗口 |
+
+#### 双图锁定对比窗口
+
+| 快捷键 | 功能 |
+| :--- | :--- |
+| <kbd>→</kbd> / <kbd>←</kbd> | 未锁定侧前进到下一张未看照片（不循环） / 向前回退查看已浏览图 |
+| <kbd>L</kbd> | 原地切换锁定侧（旧锁图未标保留时自动标待删） |
+| <kbd>1</kbd> / <kbd>2</kbd> | 标记左图保留 / 标记右图保留 |
+| <kbd>P</kbd> | 标记当前未锁定侧为保留 |
+| <kbd>X</kbd> | 将未锁定侧标为待删并前进到下一张 |
+| <kbd>Space</kbd> | 切换适应窗口 / `100%` 同步缩放 |
+
+</details>
+
+## 开发、测试与文档
+
+```bash
+# 运行完整自动化测试套件
 uv run --python 3.12 pytest -v
 ```
+
+[产品路线图](docs/PRODUCT_ROADMAP.md)　·　[Windows 适配规划](docs/WINDOWS_ADAPTATION_PLAN.md)　·　[macOS / Windows 架构界限](.scrum/platform-boundary.md)
