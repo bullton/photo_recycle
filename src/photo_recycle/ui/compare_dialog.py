@@ -274,7 +274,21 @@ class PhotoCompareDialog(QDialog):
         self.resize(1280, 820)
         self._build_ui()
         self._bind_shortcuts()
+        self.refresh_statuses_from_db()
         self._refresh_all()
+
+    def refresh_statuses_from_db(self) -> None:
+        """Sync in-memory review_status fields from authoritative DB rows without mutating DB."""
+        if not self.photos:
+            return
+        fresh_records = self.db.get_photos_by_ids([p.id for p in self.photos])
+        fresh_by_id = {r.id: r.review_status for r in fresh_records}
+        for p in self.photos:
+            if p.id in fresh_by_id:
+                p.review_status = fresh_by_id[p.id]
+        if hasattr(self, "lbl_left_status"):
+            self._refresh_headers_and_views(reload_left=False, reload_right=False)
+            self._refresh_filmstrip()
 
     def shutdown(self) -> None:
         if self._shutdown_event.is_set():
@@ -447,9 +461,17 @@ class PhotoCompareDialog(QDialog):
         left_layout.setContentsMargins(8, 8, 8, 8)
         left_layout.setSpacing(6)
 
+        left_hdr_row = QHBoxLayout()
+        left_hdr_row.setSpacing(8)
         self.lbl_left_header = QLabel("")
         self.lbl_left_header.setWordWrap(True)
-        left_layout.addWidget(self.lbl_left_header)
+        left_hdr_row.addWidget(self.lbl_left_header, stretch=1)
+        self.lbl_left_status = QLabel("")
+        left_hdr_row.addWidget(
+            self.lbl_left_status,
+            alignment=Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight,
+        )
+        left_layout.addLayout(left_hdr_row)
 
         self.left_view = _CompareSyncView()
         self.left_view.view_changed.connect(self._on_left_view_changed)
@@ -457,8 +479,7 @@ class PhotoCompareDialog(QDialog):
 
         left_foot = QHBoxLayout()
         left_foot.setSpacing(6)
-        self.lbl_left_status = QLabel("")
-        left_foot.addWidget(self.lbl_left_status, stretch=1)
+        left_foot.addStretch(1)
 
         self.btn_left_lock = QPushButton("★ 已锁定")
         self.btn_left_lock.setCheckable(True)
@@ -498,9 +519,17 @@ class PhotoCompareDialog(QDialog):
         right_layout.setContentsMargins(8, 8, 8, 8)
         right_layout.setSpacing(6)
 
+        right_hdr_row = QHBoxLayout()
+        right_hdr_row.setSpacing(8)
         self.lbl_right_header = QLabel("")
         self.lbl_right_header.setWordWrap(True)
-        right_layout.addWidget(self.lbl_right_header)
+        right_hdr_row.addWidget(self.lbl_right_header, stretch=1)
+        self.lbl_right_status = QLabel("")
+        right_hdr_row.addWidget(
+            self.lbl_right_status,
+            alignment=Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight,
+        )
+        right_layout.addLayout(right_hdr_row)
 
         self.right_view = _CompareSyncView()
         self.right_view.view_changed.connect(self._on_right_view_changed)
@@ -508,8 +537,7 @@ class PhotoCompareDialog(QDialog):
 
         right_foot = QHBoxLayout()
         right_foot.setSpacing(6)
-        self.lbl_right_status = QLabel("")
-        right_foot.addWidget(self.lbl_right_status, stretch=1)
+        right_foot.addStretch(1)
 
         self.btn_right_lock = QPushButton("锁定此图 (L)")
         self.btn_right_lock.setCheckable(True)
@@ -586,6 +614,32 @@ class PhotoCompareDialog(QDialog):
             sc = QShortcut(QKeySequence(seq), self)
             sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             sc.activated.connect(fn)
+
+    @staticmethod
+    def _apply_status_badge(label: QLabel, status: ReviewStatus) -> None:
+        text = PhotoCompareDialog._status_text(status)
+        if status == ReviewStatus.KEEP:
+            style = (
+                "background: #1E6B3A; color: #FFFFFF; border: 1px solid #278A4B; "
+                "border-radius: 4px; padding: 3px 8px; font-weight: 600;"
+            )
+        elif status == ReviewStatus.REJECT:
+            style = (
+                "background: #8F2424; color: #FFFFFF; border: 1px solid #B83232; "
+                "border-radius: 4px; padding: 3px 8px; font-weight: 600;"
+            )
+        elif status == ReviewStatus.DELETED:
+            style = (
+                "background: #3D2828; color: #D89090; border: 1px solid #5A3838; "
+                "border-radius: 4px; padding: 3px 8px;"
+            )
+        else:
+            style = (
+                "background: #2E2E34; color: #B4B4BC; border: 1px solid #45454A; "
+                "border-radius: 4px; padding: 3px 8px;"
+            )
+        label.setText(text)
+        label.setStyleSheet(style)
 
     @staticmethod
     def _status_text(st: ReviewStatus) -> str:
@@ -678,12 +732,12 @@ class PhotoCompareDialog(QDialog):
         self.left_card.setStyleSheet(locked_card_style if left_locked else active_card_style)
         self.lbl_left_header.setStyleSheet(locked_hdr_style if left_locked else active_hdr_style)
         self.lbl_left_header.setText(_fmt_locked(left_rec) if left_locked else _fmt_active(left_rec))
-        self.lbl_left_status.setText(self._status_text(left_rec.review_status))
+        self._apply_status_badge(self.lbl_left_status, left_rec.review_status)
 
         self.right_card.setStyleSheet(locked_card_style if right_locked else active_card_style)
         self.lbl_right_header.setStyleSheet(locked_hdr_style if right_locked else active_hdr_style)
         self.lbl_right_header.setText(_fmt_locked(right_rec) if right_locked else _fmt_active(right_rec))
-        self.lbl_right_status.setText(self._status_text(right_rec.review_status))
+        self._apply_status_badge(self.lbl_right_status, right_rec.review_status)
 
         self.btn_left_lock.setChecked(left_locked)
         self.btn_left_lock.setText("★ 已锁定" if left_locked else "锁定此图 (L)")
@@ -740,10 +794,18 @@ class PhotoCompareDialog(QDialog):
                 f"{rec.filename}  |  质量 {rec.quality_score:.1f}  |  锐度 {rec.sharpness_score:.1f}\n"
                 "单击切换未锁定侧对比图，双击设为当前锁定图"
             )
+            if rec.review_status == ReviewStatus.KEEP:
+                item.setForeground(QColor("#7BD89A"))
+            elif rec.review_status == ReviewStatus.REJECT:
+                item.setForeground(QColor("#FF8A8A"))
             if rec.id == locked_id:
                 item.setBackground(QColor("#3D311B"))
             elif rec.id == active_id:
                 item.setBackground(QColor("#1E3852"))
+            elif rec.review_status == ReviewStatus.KEEP:
+                item.setBackground(QColor("#1E3326"))
+            elif rec.review_status == ReviewStatus.REJECT:
+                item.setBackground(QColor("#361E20"))
             self.filmstrip.addItem(item)
             if rec.id == active_id:
                 self.filmstrip.setCurrentItem(item)

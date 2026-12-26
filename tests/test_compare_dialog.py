@@ -430,3 +430,105 @@ def test_burst_compare_entry_opens_dual_lock_dialog_with_all_burst_photos(
 
     dlg.close()
     assert win.close() is True
+
+
+def test_compare_dialog_preserves_and_displays_existing_review_statuses_on_load(
+    qtbot,
+    db_and_cache: tuple[PhotoDatabase, ThumbCache],
+    tmp_path: Path,
+) -> None:
+    import copy
+
+    db, cache = db_and_cache
+    lib = tmp_path / "preserve_status"
+    lib.mkdir()
+    for i in range(4):
+        save_rgb_as_jpg(make_sharp_rgb(w=640, h=480, seed=140 + i), lib / f"PS_{i:02d}.jpg")
+
+    PhotoScanner(db, cache, QualityThresholds()).scan_directory(lib, workers_override=2)
+    photos = db.query_photos(FilterCriteria())
+    assert len(photos) == 4
+    p0, p1, p2, p3 = (p.id for p in photos)
+
+    # Pre-mark statuses in DB: p0=KEEP, p1=REJECT, p2=UNREVIEWED, p3=KEEP
+    db.set_review_status([p0, p3], ReviewStatus.KEEP)
+    db.set_review_status([p1], ReviewStatus.REJECT)
+
+    # 1. Direct PhotoCompareDialog with stale UNREVIEWED in-memory copies
+    stale_photos = [copy.copy(p) for p in photos]
+    for sp in stale_photos:
+        sp.review_status = ReviewStatus.UNREVIEWED
+
+    dlg_direct = PhotoCompareDialog(db, cache, stale_photos)
+    dlg_direct.show()
+    qtbot.addWidget(dlg_direct)
+
+    # Authoritative DB statuses loaded into dlg and never overwritten in DB
+    assert [p.review_status for p in dlg_direct.photos] == [
+        ReviewStatus.KEEP,
+        ReviewStatus.REJECT,
+        ReviewStatus.UNREVIEWED,
+        ReviewStatus.KEEP,
+    ]
+    by_id_after = {r.id: r.review_status for r in db.get_photos_by_ids([p0, p1, p2, p3])}
+    assert by_id_after == {
+        p0: ReviewStatus.KEEP,
+        p1: ReviewStatus.REJECT,
+        p2: ReviewStatus.UNREVIEWED,
+        p3: ReviewStatus.KEEP,
+    }
+
+    # Top header status badges show crisp green/red pill styles and exact labels
+    assert "已保留" in dlg_direct.lbl_left_status.text()
+    assert "#1E6B3A" in dlg_direct.lbl_left_status.styleSheet()
+    assert "待删" in dlg_direct.lbl_right_status.text()
+    assert "#8F2424" in dlg_direct.lbl_right_status.styleSheet()
+
+    # Filmstrip items show status labels & color coding
+    assert "保留" in dlg_direct.filmstrip.item(0).text()
+    assert "待删" in dlg_direct.filmstrip.item(1).text()
+    assert "保留" in dlg_direct.filmstrip.item(3).text()
+    assert dlg_direct.filmstrip.item(3).background().color().name().lower() == "#1e3326"
+    dlg_direct.close()
+
+    # 2. Open via MainWindow.open_list_compare and verify live sync from MainWindow marks
+    win = MainWindow(db=db, thumb_cache=cache)
+    win.resize(1240, 820)
+    win.show()
+    qtbot.addWidget(win)
+    qtbot.waitUntil(lambda: win.model.rowCount() == 4, timeout=3000)
+
+    ordered = [r.id for r in win.model.all_records()]
+    expected_db = {r.id: r.review_status for r in db.get_photos_by_ids(ordered)}
+
+    dlg = win.open_list_compare(start_photo_id=None)
+    assert isinstance(dlg, PhotoCompareDialog)
+    qtbot.addWidget(dlg)
+
+    # DB statuses untouched and mirrored into dialog
+    for p in dlg.photos:
+        assert p.review_status == expected_db[p.id]
+    assert {r.id: r.review_status for r in db.get_photos_by_ids(ordered)} == expected_db
+
+    # Live sync: mark the right-pane photo as KEEP via MainWindow
+    right_pid = dlg.right_id
+    right_row = next(i for i, r in enumerate(win.model.all_records()) if r.id == right_pid)
+    win.grid_view.select_single_row(right_row)
+    win._mark_selected(ReviewStatus.KEEP)
+
+    assert dlg._by_id[right_pid].review_status == ReviewStatus.KEEP
+    assert "已保留" in dlg.lbl_right_status.text()
+    assert "#1E6B3A" in dlg.lbl_right_status.styleSheet()
+
+    # Live sync: mark the left-pane photo as REJECT via MainWindow
+    left_pid = dlg.left_id
+    left_row = next(i for i, r in enumerate(win.model.all_records()) if r.id == left_pid)
+    win.grid_view.select_single_row(left_row)
+    win._mark_selected(ReviewStatus.REJECT)
+
+    assert dlg._by_id[left_pid].review_status == ReviewStatus.REJECT
+    assert "待删" in dlg.lbl_left_status.text()
+    assert "#8F2424" in dlg.lbl_left_status.styleSheet()
+
+    dlg.close()
+    assert win.close() is True

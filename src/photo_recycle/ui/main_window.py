@@ -522,6 +522,8 @@ class MainWindow(QMainWindow):
             self.inspector.set_selection_count(0)
 
         self._update_status_summary(counts, len(records))
+        if self._compare_dialog is not None:
+            self._compare_dialog.refresh_statuses_from_db()
 
     def _update_status_summary(self, counts: dict[str, int], visible_count: int) -> None:
         reject_cnt = counts.get("reject", 0)
@@ -1176,6 +1178,8 @@ class MainWindow(QMainWindow):
 
         self.db.set_review_status(ids, status)
         self.model.update_record_status(ids, status)
+        if self._compare_dialog is not None:
+            self._compare_dialog.refresh_statuses_from_db()
         self._schedule_portable_sync()
 
         criteria = self._build_scoped_criteria()
@@ -1205,6 +1209,8 @@ class MainWindow(QMainWindow):
             ids = [photo_id]
         self.db.set_review_status(ids, status)
         self.model.update_record_status(ids, status)
+        if self._compare_dialog is not None:
+            self._compare_dialog.refresh_statuses_from_db()
         self._schedule_portable_sync()
         criteria = self._build_scoped_criteria()
         dir_scope = criteria.dir_paths if criteria.dir_paths else criteria.dir_path
