@@ -7,6 +7,7 @@ import math
 import cv2
 import numpy as np
 
+from photo_recycle.core.aircraft_focus import AIRPLANE_CLASS_ID, detect_aircraft_focus
 from photo_recycle.core.ai import detect_ai_focus_candidates, is_ai_backend_available
 from photo_recycle.core.ai.animal_eye import get_animal_eye_detector, get_bird_eye_detector
 from photo_recycle.core.ai.saliency import get_saliency_detector
@@ -415,6 +416,10 @@ def detect_smart_focus(
                     return animal_eye
         if ranked:
             primary = ranked[0]
+            if primary.class_id == AIRPLANE_CLASS_ID:
+                aircraft_focus = detect_aircraft_focus(rgb, primary.box)
+                if aircraft_focus is not None:
+                    return aircraft_focus
             upper = primary.class_id in UPPER_FOCUS_CLASS_IDS
             fx, fy = refine_focus_in_box(rgb, primary.box, upper_bias=upper)
             return FocusResult(

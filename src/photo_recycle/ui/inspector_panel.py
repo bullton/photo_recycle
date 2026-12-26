@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from photo_recycle.core.aircraft_focus import AIRCRAFT_PART_LABELS
 from photo_recycle.core.decoder import decode_full_resolution
 from photo_recycle.core.focus_detector import detect_smart_focus
 from photo_recycle.models.types import PhotoRecord, ReviewStatus
@@ -42,7 +43,7 @@ def _focus_label_tier(label: str) -> int:
     """Rate semantic precision tier of a focus label to prevent downgrades/jitter.
 
     - Tier 3 (highest, skip re-refinement): non-empty and ends with "眼"
-      (e.g. "人眼", "鸟眼", "猫眼", "狗眼")
+      (e.g. "人眼", "鸟眼", "猫眼", "狗眼") or in AIRCRAFT_PART_LABELS
     - Tier 2 (specific object class): non-empty and not in coarse/subject labels
     - Tier 1 (generic foreground subject): "主体"
     - Tier 0 (coarse fallback): "", "自动焦点", "中心", "锐度焦点"
@@ -52,7 +53,7 @@ def _focus_label_tier(label: str) -> int:
         return 0
     if text == "主体":
         return 1
-    if text.endswith("眼"):
+    if text.endswith("眼") or text in AIRCRAFT_PART_LABELS:
         return 3
     return 2
 
