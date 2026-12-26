@@ -51,6 +51,9 @@ _DEFAULT_PROMPT_EMBEDDINGS_PATH: Path = (
     Path(__file__).resolve().parent / "ai" / "aircraft_prompts_clip_vitb32.npz"
 )
 _WORLD_INPUT_SIZE: int = 640
+_MAX_PART_BOX_AREA: float = 0.36
+_MAX_PART_BOX_WIDTH: float = 0.68
+_MAX_PART_BOX_HEIGHT: float = 0.96
 _DOWNLOAD_CHUNK_SIZE: int = 64 * 1024
 _MIN_AIRCRAFT_PART_MODEL_BYTES: int = 25_000_000
 
@@ -71,7 +74,7 @@ _MASK_MAX_AREA_RATIO: float = 0.96
 _SALIENCY_MAX_AREA_RATIO: float = 0.95
 _SALIENCY_MIN_PEAK: float = 0.35
 _WORK_MAX_DIM: int = 360
-_REAR_SHARP_OVERRIDE_RATIO: float = 2.2
+_REAR_SHARP_OVERRIDE_RATIO: float = 3.2
 
 
 def _clamp_norm(value: float) -> float:
@@ -259,9 +262,16 @@ def _detect_afterburner_masks(
 ) -> tuple[np.ndarray, np.ndarray, bool]:
     """
     Detect fiery afterburner flame pixels and adjacent neutral-dark metallic nozzle pixels.
+    Requires a genuine luminous yellow-orange/white hot core (rejecting flat red airline
+    livery paint and tiny belly anti-collision strobe beacons).
     Returns (flame_mask, nozzle_mask, has_afterburner).
     """
     h, w = fg_bool.shape
+    empty = np.zeros((h, w), dtype=bool)
+    ys_fg, xs_fg = np.nonzero(fg_bool)
+    if ys_fg.size < 40:
+        return empty, empty, False
+
     hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
     hue = hsv[:, :, 0]
     sat = hsv[:, :, 1]
@@ -271,16 +281,33 @@ def _detect_afterburner_masks(
     dilate_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (dilate_sz, dilate_sz))
     near_fg = cv2.dilate(fg_bool.astype(np.uint8), dilate_k) > 0
 
-    fiery = (((hue <= 30) | (hue >= 166)) & (sat >= 120) & (val >= 195)) & near_fg
+    # Warm orange-red fiery envelope + genuinely luminous yellow/white core
+    fiery = (((hue <= 28) | (hue >= 170)) & (sat >= 130) & (val >= 205)) & near_fg
     fiery_dil = cv2.dilate(fiery.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
     hot_core = ((hue <= 42) & (val >= 235)) & fiery_dil & near_fg
     flame_mask = fiery | hot_core
 
-    fg_area = max(1, int(np.count_nonzero(fg_bool)))
+    fg_area = max(1, int(ys_fg.size))
     flame_area = int(np.count_nonzero(flame_mask))
-    if flame_area < max(12, int(fg_area * 0.005)):
-        empty = np.zeros((h, w), dtype=bool)
+    hot_area = int(np.count_nonzero(hot_core))
+    # Reject both tiny sparks and huge painted red/yellow airline liveries (e.g. Hainan Airlines > 14% of fuselage)
+    if (
+        flame_area < max(12, int(fg_area * 0.005))
+        or flame_area > int(fg_area * 0.14)
+        or hot_area < max(6, int(fg_area * 0.0015))
+    ):
         return empty, empty, False
+
+    # Reject small belly anti-collision beacons under the middle of an elongated side airliner
+    bw = max(1, int(xs_fg.max()) - int(xs_fg.min()) + 1)
+    bh = max(1, int(ys_fg.max()) - int(ys_fg.min()) + 1)
+    aspect = float(bw) / float(bh)
+    if aspect >= 2.1 and flame_area < int(fg_area * 0.025):
+        f_ys, f_xs = np.nonzero(flame_mask)
+        fx_rel = (float(f_xs.mean()) - float(xs_fg.min())) / float(bw)
+        fy_rel = (float(f_ys.mean()) - float(ys_fg.min())) / float(bh)
+        if 0.22 <= fx_rel <= 0.78 and fy_rel >= 0.55:
+            return empty, empty, False
 
     adj_sz = max(7, (min(h, w) // 10) | 1)
     adj_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (adj_sz, adj_sz))
@@ -302,6 +329,9 @@ def _detect_rear_nozzle_ring(rgb: np.ndarray, fg_bool: np.ndarray) -> bool:
     x0, x1 = int(xs.min()), int(xs.max()) + 1
     bh = max(1, y1 - y0)
     bw = max(1, x1 - x0)
+    # Elongated side-view airliners (e.g. night 777 engine intake) are not rear-chase silhouettes
+    if float(bw) / float(bh) >= 2.1:
+        return False
 
     hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
     val = hsv[:, :, 2]
@@ -389,10 +419,12 @@ def estimate_aircraft_view(
         if rgb is not None and rgb.shape[:2] != (h, w):
             rgb = cv2.resize(rgb, (w, h), interpolation=cv2.INTER_AREA)
 
-    # 1. Rear view check (afterburner flame + adjacent dark metallic nozzle, or circular nozzle ring)
+    # 1. Rear view check (afterburner flame + adjacent dark metallic nozzle, or near-level circular nozzle ring)
     if rgb is not None:
         _, _, has_afterburner = _detect_afterburner_masks(rgb, fg_bool)
-        if has_afterburner or _detect_rear_nozzle_ring(rgb, fg_bool):
+        if has_afterburner or (
+            abs(axis_angle) <= math.radians(15.0) and _detect_rear_nozzle_ring(rgb, fg_bool)
+        ):
             return "rear", axis_angle, (0.0, 0.0)
 
     # 2. Front view check (horizontal cross/symmetrical silhouette with thick central fuselage)
@@ -423,10 +455,12 @@ def estimate_aircraft_view(
         wing_mean = max(1e-3, 0.5 * (l_mean + r_mean))
         wing_lr = l_mean / max(1e-3, r_mean)
 
+        center_wing_ratio = c_mean / wing_mean
+        min_flip_iou = 0.56 if center_wing_ratio >= 1.65 else 0.72
         if (
             0.72 <= lr_ratio <= 1.38
-            and flip_iou >= 0.72
-            and c_mean / wing_mean >= 1.45
+            and flip_iou >= min_flip_iou
+            and center_wing_ratio >= 1.45
             and c_mean / max(1e-3, l_mean) >= 1.30
             and c_mean / max(1e-3, r_mean) >= 1.30
             and 0.62 <= wing_lr <= 1.62
@@ -464,10 +498,17 @@ def estimate_aircraft_view(
     tail_score_pos = 0.65 * max(0.0, pos_top - mid_top) + 0.35 * pos_span
 
     if abs(tail_score_pos - tail_score_neg) < 0.04 * p_span:
-        # Tie-breaker: pointier nose tip has smaller area in the outer 15%
-        neg_tip = int(np.count_nonzero(t <= 0.15))
-        pos_tip = int(np.count_nonzero(t >= 0.85))
-        tail_is_pos = pos_tip >= neg_tip
+        # When U2NetP drops a dark/blue vertical tail fin against the sky, the airliner's
+        # upswept tail cone still sits HIGHER than the lower nose cone.
+        neg_up_med = float(np.median(up[t <= 0.22])) if np.any(t <= 0.22) else 0.0
+        pos_up_med = float(np.median(up[t >= 0.78])) if np.any(t >= 0.78) else 0.0
+        if abs(pos_up_med - neg_up_med) >= 0.025 * p_span:
+            tail_is_pos = pos_up_med > neg_up_med
+        else:
+            # Final tie-breaker: pointier nose tip has smaller area in the outer 15%
+            neg_tip = int(np.count_nonzero(t <= 0.15))
+            pos_tip = int(np.count_nonzero(t >= 0.85))
+            tail_is_pos = pos_tip >= neg_tip
     else:
         tail_is_pos = tail_score_pos > tail_score_neg
 
@@ -514,13 +555,25 @@ def _weighted_peak(
     return cx, cy, peak
 
 
-def _try_loaded_saliency_mask(rgb_roi: np.ndarray) -> np.ndarray | None:
-    """Use U2NetP saliency ONLY if its ONNX session is already loaded in memory."""
+def _try_saliency_mask(rgb_roi: np.ndarray) -> np.ndarray | None:
+    """Use U2NetP saliency when installed to isolate aircraft from cluttered airport backgrounds."""
     try:
         detector = get_saliency_detector()
-        if getattr(detector, "_session", None) is None:
+        if not detector.is_available():
             return None
-        return detector.predict_mask(rgb_roi)
+        sal = detector.predict_mask(rgb_roi)
+        if sal is None:
+            return None
+        h, w = rgb_roi.shape[:2]
+        if float(w) / max(1.0, float(h)) >= 1.5:
+            fg_xs = np.nonzero(sal >= 0.55)[1]
+            if fg_xs.size == 0:
+                return None
+            xspan = (float(fg_xs.max()) - float(fg_xs.min()) + 1.0) / float(sal.shape[1])
+            # Reject truncated saliency when U2NetP drops thin wings on a wide front-view ROI
+            if xspan < 0.45:
+                return None
+        return sal
     except Exception:  # noqa: BLE001 - never fail aircraft focus due to optional saliency
         return None
 
@@ -530,6 +583,7 @@ def detect_aircraft_focus_heuristic(
     box: tuple[float, float, float, float],
     *,
     saliency_mask: np.ndarray | None = None,
+    tail_side_hint: str | None = None,
 ) -> FocusResult | None:
     """
     Zero-extra-model aircraft focus heuristic (US-27 Plan A):
@@ -582,7 +636,7 @@ def detect_aircraft_focus_heuristic(
             sy1 = max(sy0 + 1, min(sh, int(round((ry1 / float(img_h)) * sh))))
             sal_roi = sm[sy0:sy1, sx0:sx1]
     else:
-        sal_roi = _try_loaded_saliency_mask(rgb_roi)
+        sal_roi = _try_saliency_mask(rgb_roi)
 
     mask = extract_aircraft_mask(rgb_roi, saliency_mask_roi=sal_roi)
     if mask is None:
@@ -607,7 +661,27 @@ def detect_aircraft_focus_heuristic(
     if int(np.count_nonzero(fg_bool)) < 30:
         return None
 
-    view, _axis_angle, head_dir = estimate_aircraft_view(work_mask, work_rgb)
+    view, axis_angle, head_dir = estimate_aircraft_view(work_mask, work_rgb)
+    if (
+        tail_side_hint in ("left", "right")
+        and view in ("side_left", "side_right", "rear")
+        and abs(axis_angle) <= math.radians(35.0)
+    ):
+        hx_raw, hy_raw = head_dir
+        h_norm = math.hypot(hx_raw, hy_raw)
+        if h_norm < 1e-6:
+            ax_x, ax_y = math.cos(axis_angle), math.sin(axis_angle)
+            if ax_x < 0.0:
+                ax_x, ax_y = -ax_x, -ax_y
+        else:
+            ax_x = abs(hx_raw) / h_norm
+            ax_y = (hy_raw / h_norm) if hx_raw >= 0.0 else (-hy_raw / h_norm)
+        if tail_side_hint == "left":
+            view = "side_right"
+            head_dir = (round(ax_x, 4), round(ax_y, 4))
+        else:
+            view = "side_left"
+            head_dir = (round(-ax_x, 4), round(-ax_y, 4))
 
     # Distance-transform interior mask suppresses the outer sky/silhouette edge gradient
     dist = cv2.distanceTransform(fg_bool.astype(np.uint8), cv2.DIST_L2, 3)
@@ -736,23 +810,36 @@ def detect_aircraft_focus_heuristic(
         t_map = ((xx - mx) * tx_dir + (yy - my) * ty_dir - p_min) / p_span
 
         up_map = (xx - mx) * up_x + (yy - my) * up_y
-        mid_up = up_map[interior & (t_map >= 0.30) & (t_map <= 0.70)]
-        base_up = float(np.median(mid_up)) if mid_up.size > 0 else float(np.median(up_map[fg_bool]))
+        # Anchor fuselage centerline strictly on the front section (t in [0.04, 0.34])
+        # so swept wings, engine nacelles, and main landing gear never pull the search zone down.
+        front_fg = fg_bool & (t_map >= 0.04) & (t_map <= 0.34)
+        front_up = up_map[front_fg]
+        base_up = float(np.median(front_up)) if front_up.size >= 10 else float(np.median(up_map[fg_bool]))
         rel_up = up_map - base_up
 
-        # Estimate half-thickness of fuselage for normalizing upper cockpit region
-        mid_abs_up = np.abs(rel_up[fg_bool & (t_map >= 0.30) & (t_map <= 0.70)])
-        half_thick = max(6.0, float(np.percentile(mid_abs_up, 85)) if mid_abs_up.size > 0 else fbh * 0.25)
+        front_abs_up = np.abs(rel_up[front_fg])
+        half_thick = max(
+            5.0,
+            float(np.percentile(front_abs_up, 85)) if front_abs_up.size >= 10 else fbh * 0.22,
+        )
 
-        # Measure raw un-normalized sharpness balance between front and rear halves
-        front_vals = (tenengrad + lap_e)[interior & (t_map <= 0.48)]
-        rear_vals = (tenengrad + lap_e)[interior & (t_map >= 0.55)]
-        front_s = float(np.percentile(front_vals, 85)) if front_vals.size >= 10 else 0.0
-        rear_s = float(np.percentile(rear_vals, 85)) if rear_vals.size >= 10 else 0.0
+        # Recompute dark contrast against the front fuselage median luma so cockpit windows
+        # stand out cleanly even when the vertical tail fin is painted dark.
+        front_luma = gray[front_fg]
+        front_luma_med = float(np.median(front_luma)) if front_luma.size >= 10 else luma_med
+        front_dark_map = np.clip((front_luma_med - gray_s) / max(28.0, luma_std * 1.4 + 18.0), 0.0, 1.0)
+        front_dark_map = cv2.GaussianBlur(front_dark_map, (5, 5), 1.0)
+
+        # Compare peak edge sharpness (97th percentile) of front fuselage (t <= 0.36) vs actual tail
+        # (t >= 0.66), excluding wing/gear (0.38..0.64) and avoiding penalizing smooth white cargo noses.
+        front_vals = (tenengrad + lap_e)[interior & (t_map <= 0.36)]
+        rear_vals = (tenengrad + lap_e)[interior & (t_map >= 0.66)]
+        front_s = float(np.percentile(front_vals, 97)) if front_vals.size >= 10 else 0.0
+        rear_s = float(np.percentile(rear_vals, 97)) if rear_vals.size >= 10 else 0.0
 
         if rear_s > _REAR_SHARP_OVERRIDE_RATIO * max(front_s, 1e-3) and rear_s > 250.0:
             # Defocused nose: gracefully follow the sharply focused tail stabilizer or exhaust
-            rear_mask = interior & (t_map >= 0.55)
+            rear_mask = interior & (t_map >= 0.65)
             rx, ry, r_peak = _weighted_peak(0.75 * sharp_smooth + 0.25 * local_contrast, rear_mask)
             if rx < 0.0:
                 return None
@@ -762,40 +849,46 @@ def detect_aircraft_focus_heuristic(
             label = "飞机垂尾" if float(rel_up[ry_i, rx_i]) > 0.75 * half_thick else "飞机尾喷口"
             confidence = min(0.88, 0.70 + 0.18 * r_peak)
         else:
-            # Candidate A: Cockpit / windshield in front upper fuselage (t in [0.05, 0.36])
+            # Candidate A: Cockpit / windshield strictly in front upper fuselage (t in [0.02, 0.25])
             cockpit_mask = (
                 interior
-                & (t_map >= 0.05)
-                & (t_map <= 0.36)
-                & (rel_up >= -0.35 * half_thick)
+                & (t_map >= 0.02)
+                & (t_map <= 0.25)
+                & (rel_up >= -0.05 * half_thick)
+                & (rel_up <= 1.25 * half_thick)
             )
-            cockpit_prior = np.exp(-(((t_map - 0.19) / 0.14) ** 2))
+            if int(np.count_nonzero(cockpit_mask)) < 8:
+                cockpit_mask = fg_bool & (t_map >= 0.02) & (t_map <= 0.26) & (rel_up >= -0.20 * half_thick)
+            cockpit_prior = (
+                np.exp(-(((t_map - 0.10) / 0.085) ** 2))
+                * np.exp(-(((rel_up - 0.35 * half_thick) / (0.65 * half_thick)) ** 2))
+            )
             cockpit_score = (
-                0.42 * sharp_smooth + 0.40 * dark_map + 0.18 * local_contrast
+                0.35 * sharp_smooth + 0.45 * front_dark_map + 0.20 * local_contrast
             ) * cockpit_prior
             ck_x, ck_y, ck_peak = _weighted_peak(cockpit_score, cockpit_mask)
 
-            # Candidate B: Fuselage livery lettering / window band (t in [0.16, 0.50])
+            # Candidate B: Front fuselage livery / airline title strictly ahead of wing root (t in [0.10, 0.36])
             livery_mask = (
                 interior
-                & (t_map >= 0.16)
-                & (t_map <= 0.50)
-                & (np.abs(rel_up) <= 0.90 * half_thick)
+                & (t_map >= 0.10)
+                & (t_map <= 0.36)
+                & (rel_up >= -0.20 * half_thick)
+                & (rel_up <= 0.90 * half_thick)
             )
-            livery_prior = np.exp(-(((t_map - 0.32) / 0.16) ** 2))
+            livery_prior = np.exp(-(((t_map - 0.22) / 0.11) ** 2))
             livery_score = (0.45 * sharp_smooth + 0.55 * text_map) * livery_prior
             lv_x, lv_y, lv_peak = _weighted_peak(livery_score, livery_mask)
 
-            # Candidate C: Nose tip fallback (t in [0.0, 0.22])
-            nose_mask = fg_bool & (t_map <= 0.22)
+            # Candidate C: Nose tip fallback (t in [0.0, 0.20])
+            nose_mask = fg_bool & (t_map <= 0.20)
             ns_x, ns_y, ns_peak = _weighted_peak(0.75 * sharp_smooth + 0.25 * local_contrast, nose_mask)
 
-            # Evaluate dark feature strength at cockpit peak to distinguish cockpit vs lettering
             ck_dark = 0.0
             if ck_x >= 0.0:
                 cki_y = int(np.clip(round(ck_y), 0, wh - 1))
                 cki_x = int(np.clip(round(ck_x), 0, ww - 1))
-                ck_dark = float(dark_map[cki_y, cki_x])
+                ck_dark = float(front_dark_map[cki_y, cki_x])
 
             lv_text = 0.0
             if lv_x >= 0.0:
@@ -803,18 +896,18 @@ def detect_aircraft_focus_heuristic(
                 lvi_x = int(np.clip(round(lv_x), 0, ww - 1))
                 lv_text = float(text_map[lvi_y, lvi_x])
 
-            if lv_x >= 0.0 and lv_text >= 0.55 and lv_peak > ck_peak * 1.08:
+            if lv_x >= 0.0 and lv_text >= 0.58 and lv_peak > ck_peak * 1.15:
                 chosen_x, chosen_y = lv_x, lv_y
                 label = "机身文字"
                 confidence = min(0.90, 0.72 + 0.18 * lv_peak)
-            elif ck_x >= 0.0 and ck_peak >= 0.25:
+            elif ck_x >= 0.0 and ck_peak >= 0.20:
                 chosen_x, chosen_y = ck_x, ck_y
                 cki_y = int(np.clip(round(ck_y), 0, wh - 1))
                 cki_x = int(np.clip(round(ck_x), 0, ww - 1))
                 t_ck = float(t_map[cki_y, cki_x])
-                label = "飞机座舱" if (ck_dark >= 0.25 or t_ck >= 0.12) else "飞机机头"
+                label = "飞机座舱" if (ck_dark >= 0.22 or t_ck >= 0.08) else "飞机机头"
                 confidence = min(0.92, 0.74 + 0.18 * ck_peak)
-            elif lv_x >= 0.0 and lv_peak >= 0.20:
+            elif lv_x >= 0.0 and lv_peak >= 0.18:
                 chosen_x, chosen_y = lv_x, lv_y
                 label = "机身文字"
                 confidence = min(0.86, 0.68 + 0.18 * lv_peak)
@@ -971,15 +1064,28 @@ def decode_aircraft_world_output(
     return results
 
 
+def _is_localized_part_box(box: tuple[float, float, float, float]) -> bool:
+    """Reject oversized whole-aircraft boxes that YOLO-World hallucinates for 'airplane ...' prompts."""
+    bw = max(0.0, float(box[2]) - float(box[0]))
+    bh = max(0.0, float(box[3]) - float(box[1]))
+    area = bw * bh
+    return (
+        area > 0.0
+        and area <= _MAX_PART_BOX_AREA
+        and bw <= _MAX_PART_BOX_WIDTH
+        and bh <= _MAX_PART_BOX_HEIGHT
+    )
+
+
 def select_primary_aircraft_part(
     parts: list[AircraftPartDetection],
     rgb_roi: np.ndarray | None = None,
 ) -> AircraftPartDetection | None:
     """
-    Rank detected aircraft parts by:
+    Rank localized aircraft parts by:
         conf * priority_weight * (0.55 + 0.45 * sharpness_norm) * area_factor
-    Side/front views naturally favor sharp cockpits/windows/nose/livery;
-    rear views without visible cockpits naturally select exhaust nozzles or tail fins.
+    Oversized whole-aircraft detections (area > 0.36 or width > 0.68) are discarded so
+    focus never drifts onto the wing root or landing gear via center-biased refinement.
     """
     if not parts:
         return None
@@ -987,11 +1093,11 @@ def select_primary_aircraft_part(
     best_part: AircraftPartDetection | None = None
     best_score = -1.0
     for part in parts:
+        if not _is_localized_part_box(part.box):
+            continue
         bw = max(0.0, float(part.box[2]) - float(part.box[0]))
         bh = max(0.0, float(part.box[3]) - float(part.box[1]))
         area = bw * bh
-        if area <= 0.0:
-            continue
         area_factor = min(1.0, max(0.45, math.sqrt(area / 0.02)))
         if rgb_roi is not None:
             sharpness_norm = compute_box_sharpness(rgb_roi, part.box)
@@ -1079,17 +1185,14 @@ class AircraftPartDetector:
             self._active_provider = ""
             self._load_attempted = False
 
-    def detect_focus(
+    def detect_parts_in_roi(
         self,
         rgb: np.ndarray,
         box: tuple[float, float, float, float],
-    ) -> FocusResult | None:
-        """
-        Detect aircraft parts inside the expanded YOLO airplane box and refine focus:
-        1. Expand box by 8% and letterbox ROI to 640x640 RGB [0, 1] NCHW;
-        2. Run ONNX inference binding 'images' / 'txt_feats' dynamically (DirectML lock);
-        3. Decode -> select primary part -> refine_focus_in_box inside winning part box.
-        """
+        *,
+        conf_thresh: float = 0.12,
+    ) -> tuple[list[AircraftPartDetection], np.ndarray, tuple[int, int, int, int]] | None:
+        """Run YOLOv8s-Worldv2 once on the 8%-expanded aircraft ROI and return localized parts."""
         full_rgb = _to_rgb_u8(rgb)
         if full_rgb is None:
             return None
@@ -1120,9 +1223,12 @@ class AircraftPartDetector:
         if rw < _MIN_ROI_DIM or rh < _MIN_ROI_DIM:
             return None
 
-        if not self._ensure_loaded() or self._session is None or self._txt_feats is None:
+        if not self._ensure_loaded():
             return None
-        if not self._input_names:
+        session = self._session
+        txt_feats = self._txt_feats
+        input_names = list(self._input_names)
+        if session is None or txt_feats is None or not input_names:
             return None
 
         rgb_roi = full_rgb[ry0:ry1, rx0:rx1]
@@ -1130,39 +1236,70 @@ class AircraftPartDetector:
         blob = np.transpose(canvas.astype(np.float32) * (1.0 / 255.0), (2, 0, 1))[np.newaxis, ...]
         blob = np.ascontiguousarray(blob, dtype=np.float32)
 
-        img_name = "images" if "images" in self._input_names else self._input_names[0]
+        img_name = "images" if "images" in input_names else input_names[0]
         txt_name: str | None = None
-        if "txt_feats" in self._input_names:
+        if "txt_feats" in input_names:
             txt_name = "txt_feats"
-        elif len(self._input_names) >= 2:
-            txt_name = self._input_names[1]
+        elif len(input_names) >= 2:
+            txt_name = input_names[1]
         feed: dict[str, np.ndarray] = {img_name: blob}
         if txt_name is not None and txt_name != img_name:
-            feed[txt_name] = self._txt_feats
+            feed[txt_name] = txt_feats
 
         try:
             if self._active_provider == "DmlExecutionProvider":
                 with self._infer_lock:
-                    outputs = self._session.run(None, feed)
+                    outputs = session.run(None, feed)
             else:
-                outputs = self._session.run(None, feed)
+                outputs = session.run(None, feed)
         except Exception:  # noqa: BLE001 - fall back to heuristic Plan A
             return None
         if not outputs:
             return None
 
-        parts = decode_aircraft_world_output(
+        raw_parts = decode_aircraft_world_output(
             outputs[0],
             orig_w=rw,
             orig_h=rh,
             scale=scale,
             pad_x=lb_pad_x,
             pad_y=lb_pad_y,
+            conf_thresh=conf_thresh,
         )
-        part = select_primary_aircraft_part(parts, rgb_roi)
+        localized = [pt for pt in raw_parts if _is_localized_part_box(pt.box)]
+        return localized, rgb_roi, (rx0, ry0, rx1, ry1)
+
+    def detect_focus(
+        self,
+        rgb: np.ndarray,
+        box: tuple[float, float, float, float],
+        *,
+        allow_tail_only: bool = True,
+    ) -> FocusResult | None:
+        """
+        Detect localized aircraft parts inside the expanded YOLO airplane box and refine focus.
+        Oversized whole-aircraft boxes are filtered out so focus never drifts to wing/gear.
+        """
+        full_rgb = _to_rgb_u8(rgb)
+        if full_rgb is None:
+            return None
+        img_h, img_w = full_rgb.shape[:2]
+
+        packed = self.detect_parts_in_roi(full_rgb, box, conf_thresh=0.18)
+        if packed is None:
+            return None
+        localized, rgb_roi, (rx0, ry0, rx1, ry1) = packed
+        candidates = (
+            localized
+            if allow_tail_only
+            else [pt for pt in localized if pt.label != "飞机垂尾"]
+        )
+        part = select_primary_aircraft_part(candidates, rgb_roi)
         if part is None:
             return None
 
+        rw = rx1 - rx0
+        rh = ry1 - ry0
         px0 = (rx0 + part.box[0] * rw) / float(img_w)
         py0 = (ry0 + part.box[1] * rh) / float(img_h)
         px1 = (rx0 + part.box[2] * rw) / float(img_w)
@@ -1294,6 +1431,24 @@ def download_aircraft_part_model(
         _remove_file(tmp)
 
 
+def _infer_tail_side_hint(parts: list[AircraftPartDetection]) -> str | None:
+    """Use upper-ROI localized vertical tail fin detections from YOLO-World to anchor nose orientation."""
+    tail_parts = [
+        pt
+        for pt in parts
+        if pt.label == "飞机垂尾" and pt.box[1] <= 0.38 and pt.confidence >= 0.12
+    ]
+    if not tail_parts:
+        return None
+    best_tail = max(tail_parts, key=lambda pt: pt.confidence)
+    tcx = 0.5 * (float(best_tail.box[0]) + float(best_tail.box[2]))
+    if tcx < 0.42:
+        return "left"
+    if tcx > 0.58:
+        return "right"
+    return None
+
+
 def detect_aircraft_focus(
     rgb: np.ndarray,
     box: tuple[float, float, float, float],
@@ -1301,14 +1456,61 @@ def detect_aircraft_focus(
     saliency_mask: np.ndarray | None = None,
 ) -> FocusResult | None:
     """
-    Unified aircraft focus entry point (Plan B -> Plan A cascade).
-    Tries YOLOv8s-Worldv2 ONNX part detection first when installed, then
-    seamlessly falls back to detect_aircraft_focus_heuristic.
+    Unified aircraft focus entry point (Plan B + Plan A collaborative cascade).
+    1. When YOLOv8s-Worldv2 is installed:
+       - Rejects oversized whole-aircraft boxes (area > 0.36 / width > 0.68);
+       - If a localized high-priority part (cockpit/windows/nose/livery/nozzle) is detected
+         with conf >= 0.18, focuses inside it directly (source="aircraft_part_onnx");
+       - If only a localized vertical tail fin is detected, passes its side as a high-confidence
+         orientation anchor into Plan A so Plan A locks onto the opposite-end cockpit/nose!
+    2. Otherwise falls back seamlessly to detect_aircraft_focus_heuristic (Plan A with U2NetP mask).
     """
+    tail_side_hint: str | None = None
     try:
-        onnx_result = get_aircraft_part_detector().detect_focus(rgb, box)
-        if onnx_result is not None:
-            return onnx_result
+        detector = get_aircraft_part_detector()
+        if hasattr(detector, "detect_parts_in_roi"):
+            packed = detector.detect_parts_in_roi(rgb, box, conf_thresh=0.12)
+            if packed is not None:
+                localized, rgb_roi, (rx0, ry0, rx1, ry1) = packed
+                tail_side_hint = _infer_tail_side_hint(localized)
+                priority_parts = [
+                    pt
+                    for pt in localized
+                    if pt.label != "飞机垂尾" and pt.confidence >= 0.18
+                ]
+                part = select_primary_aircraft_part(priority_parts, rgb_roi)
+                if part is not None:
+                    full_rgb = _to_rgb_u8(rgb)
+                    if full_rgb is not None:
+                        img_h, img_w = full_rgb.shape[:2]
+                        rw = rx1 - rx0
+                        rh = ry1 - ry0
+                        part_full_box = (
+                            round(max(0.0, min(1.0, (rx0 + part.box[0] * rw) / float(img_w))), 4),
+                            round(max(0.0, min(1.0, (ry0 + part.box[1] * rh) / float(img_h))), 4),
+                            round(max(0.0, min(1.0, (rx0 + part.box[2] * rw) / float(img_w))), 4),
+                            round(max(0.0, min(1.0, (ry0 + part.box[3] * rh) / float(img_h))), 4),
+                        )
+                        from photo_recycle.core.focus_detector import refine_focus_in_box
+
+                        fx, fy = refine_focus_in_box(full_rgb, part_full_box)
+                        return FocusResult(
+                            x=round(float(fx), 4),
+                            y=round(float(fy), 4),
+                            label=part.label,
+                            source="aircraft_part_onnx",
+                            confidence=round(float(part.confidence), 3),
+                            box=part_full_box,
+                        )
+        else:
+            onnx_result = detector.detect_focus(rgb, box)
+            if onnx_result is not None:
+                return onnx_result
     except Exception:  # noqa: BLE001 - always fall back to heuristic Plan A
         pass
-    return detect_aircraft_focus_heuristic(rgb, box, saliency_mask=saliency_mask)
+    return detect_aircraft_focus_heuristic(
+        rgb,
+        box,
+        saliency_mask=saliency_mask,
+        tail_side_hint=tail_side_hint,
+    )

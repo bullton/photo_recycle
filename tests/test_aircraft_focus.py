@@ -569,3 +569,82 @@ def test_version_0_3_1_consistency() -> None:
     assert photo_recycle.__version__ == "0.3.1"
     assert pyproject_data["project"]["version"] == "0.3.1"
     assert "## [0.3.1]" in changelog_text
+
+
+def test_aircraft_world_rejects_whole_plane_box_and_uses_tail_hint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Oversized whole-plane YOLO-World boxes must be rejected; localized tail fin anchors nose side."""
+    # 1. select_primary_aircraft_part rejects 0.80 full-aircraft hallucination
+    whole_plane = AircraftPartDetection(
+        part_index=1,
+        label="机头舷窗",
+        confidence=0.82,
+        box=(0.04, 0.05, 0.96, 0.92),
+        priority_weight=1.30,
+    )
+    assert select_primary_aircraft_part([whole_plane]) is None
+
+    # 2. When YOLO-World returns only a whole-plane hallucination + localized LEFT tail fin,
+    #    detect_aircraft_focus must reject the whole-plane box and orient Plan A to the RIGHT nose.
+    img = _make_sky(640, 400)
+    box_left = _draw_side_left_airliner(img, with_livery=True)
+    # Flip horizontally so nose is on the RIGHT and tail is on the LEFT
+    img_right = np.ascontiguousarray(img[:, ::-1, :])
+    box_right = (
+        round(1.0 - box_left[2], 4),
+        box_left[1],
+        round(1.0 - box_left[0], 4),
+        box_left[3],
+    )
+
+    tail_left = AircraftPartDetection(
+        part_index=5,
+        label="飞机垂尾",
+        confidence=0.32,
+        box=(0.06, 0.05, 0.24, 0.90),
+        priority_weight=1.02,
+    )
+
+    class _TailOnlyWorldDetector:
+        def detect_parts_in_roi(self, rgb, b, *, conf_thresh=0.12):
+            return [tail_left], rgb, (0, 0, rgb.shape[1], rgb.shape[0])
+
+    monkeypatch.setattr(aircraft_focus, "get_aircraft_part_detector", lambda: _TailOnlyWorldDetector())
+    res = detect_aircraft_focus(img_right, box_right)
+    assert res is not None
+    assert res.source == "aircraft_heuristic"
+    assert res.label in {"飞机座舱", "飞机机头", "机身文字"}
+    # Focus must land on the RIGHT nose/front fuselage, never on the LEFT tail or center wing
+    assert res.x >= 0.62
+
+
+def test_side_airliner_with_red_livery_and_sharp_wing_gear_avoids_wing_and_false_rear(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Red/yellow tail livery + sharp central wing/landing gear must not trigger rear view or hijack focus."""
+    img = _make_sky(640, 400)
+    box = _draw_side_left_airliner(img, with_livery=True)
+
+    # Paint bright red/yellow airline livery on the rear fuselage/tail (like Hainan Airlines)
+    cv2.rectangle(img, (410, 215), (535, 255), (235, 45, 25), -1)
+    cv2.rectangle(img, (440, 222), (510, 240), (250, 220, 40), -1)
+    # Add ultra-sharp dark landing gear & engine clutter at the mid-fuselage belly (x=290..370)
+    for gx in range(295, 365, 6):
+        cv2.line(img, (gx, 248), (gx, 282), (18, 18, 22), 2)
+    cv2.circle(img, (325, 274), 12, (15, 15, 18), -1)
+    cv2.circle(img, (352, 274), 12, (15, 15, 18), -1)
+
+    class _NoWorldDetector:
+        def detect_parts_in_roi(self, rgb, b, *, conf_thresh=0.12):
+            return None
+
+    monkeypatch.setattr(aircraft_focus, "get_aircraft_part_detector", lambda: _NoWorldDetector())
+    res = detect_aircraft_focus(img, box)
+    assert res is not None
+    assert res.source == "aircraft_heuristic"
+    assert res.label != "飞机尾喷口"
+    assert res.label in {"飞机座舱", "飞机机头", "机身文字"}
+    # Focus stays strictly on front nose/cockpit/livery (x <= 0.42), never pulled into wing/gear (x ~ 0.50..0.58)
+    assert res.x <= 0.42
+    assert res.y <= 0.66
