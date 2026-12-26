@@ -463,7 +463,7 @@ class StarRatingWidget(QWidget):
                 color = "#666670"
             btn.setStyleSheet(
                 f"QPushButton {{ background: transparent; border: none; color: {color}; "
-                "font-size: 15px; padding: 0; }}"
+                "font-size: 15px; padding: 0; }"
             )
 
     def _on_star_clicked(self, star_value: int) -> None:
