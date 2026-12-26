@@ -9,6 +9,7 @@ import numpy as np
 
 from photo_recycle.core.ai import detect_ai_focus_candidates, is_ai_backend_available
 from photo_recycle.core.ai.animal_eye import get_animal_eye_detector, get_bird_eye_detector
+from photo_recycle.core.ai.saliency import get_saliency_detector
 from photo_recycle.core.quality import find_focus_center
 from photo_recycle.core.vision_ai import detect_vision_focus_candidates, is_vision_available
 from photo_recycle.core.yolo_detector import (
@@ -204,6 +205,7 @@ def refine_focus_in_box(
     box: tuple[float, float, float, float],
     *,
     upper_bias: bool = False,
+    foreground_mask: np.ndarray | None = None,
 ) -> tuple[float, float]:
     """
     Find the sharpest focal point inside a normalized bounding box (x0, y0, x1, y1).
@@ -244,6 +246,22 @@ def refine_focus_in_box(
     work = cv2.GaussianBlur(work, (3, 3), 0)
 
     wh, ww = work.shape[:2]
+    mask_work: np.ndarray | None = None
+    if foreground_mask is not None:
+        fm = np.asarray(foreground_mask, dtype=np.float32)
+        if fm.ndim == 2 and fm.size > 0:
+            mh, mw = fm.shape[:2]
+            mx0 = max(0, min(mw - 1, int(round(x0_n * mw))))
+            mx1 = max(mx0 + 1, min(mw, int(round(x1_n * mw))))
+            my0 = max(0, min(mh - 1, int(round(y0_n * mh))))
+            my1 = max(my0 + 1, min(mh, int(round(y1_n * mh))))
+            mask_roi = fm[my0:my1, mx0:mx1]
+            if mask_roi.size > 0:
+                mask_work = np.clip(
+                    cv2.resize(mask_roi, (ww, wh), interpolation=cv2.INTER_LINEAR),
+                    0.0,
+                    1.0,
+                ).astype(np.float32)
     grid = 12 if max(wh, ww) >= 160 else 10
     work_f = work.astype(np.float32)
     gx = cv2.Sobel(work_f, cv2.CV_32F, 1, 0, ksize=3)
@@ -281,7 +299,11 @@ def refine_focus_in_box(
             prior = 0.72 + 0.28 * math.exp(-d2 / 0.22)
             ellipse = ((cx - 0.5) / 0.5) ** 2 + ((cy - 0.5) / 0.5) ** 2
             corner_weight = math.exp(-0.9 * max(0.0, ellipse - 0.35))
-            scores[r, c] = tile_e * prior * corner_weight
+            score = tile_e * prior * corner_weight
+            if mask_work is not None:
+                tile_mask_mean = float(mask_work[ry0:ry1, rx0:rx1].mean())
+                score *= 0.08 + 0.92 * tile_mask_mean
+            scores[r, c] = score
             centers_x[r, c] = cx
             centers_y[r, c] = cy
 
@@ -443,7 +465,23 @@ def detect_smart_focus(
                 box=sal_box,
             )
 
-    # Tier 3c: cross-platform generic salient-subject fallback
+    # Tier 3c: cross-platform generic salient-subject fallback (U2-Net-P -> OpenCV)
+    try:
+        sal_res = get_saliency_detector().detect_subject(rgb)
+    except Exception:  # noqa: BLE001 - saliency model failure must fall back cleanly
+        sal_res = None
+    if sal_res is not None:
+        sal_box, sal_mask = sal_res
+        fx, fy = refine_focus_in_box(rgb, sal_box, upper_bias=False, foreground_mask=sal_mask)
+        return FocusResult(
+            x=fx,
+            y=fy,
+            label="主体",
+            source="u2netp_saliency",
+            confidence=0.80,
+            box=sal_box,
+        )
+
     cv_box = detect_salient_subject_box(rgb)
     if cv_box is not None:
         fx, fy = refine_focus_in_box(rgb, cv_box, upper_bias=False)

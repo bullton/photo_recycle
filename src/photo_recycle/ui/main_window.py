@@ -28,6 +28,7 @@ from photo_recycle import __version__
 from photo_recycle.config import (
     ANIMAL_EYE_MODEL_FILENAME,
     BIRD_EYE_MODEL_FILENAME,
+    SALIENCY_MODEL_FILENAME,
     YOLO_MODEL_FILENAME,
     YUNET_MODEL_FILENAME,
     QualityThresholds,
@@ -35,6 +36,7 @@ from photo_recycle.config import (
 )
 from photo_recycle.core.ai.animal_eye import download_animal_eye_model, download_bird_eye_model
 from photo_recycle.core.ai.onnx_face import download_yunet_model
+from photo_recycle.core.ai.saliency import download_saliency_model
 from photo_recycle.core.formats import detect_volume_info
 from photo_recycle.core.quality import evaluate_defects
 from photo_recycle.core.rating_writer import write_star_rating
@@ -170,6 +172,13 @@ class _ModelDownloadWorker(QObject):
                     cancel_event=self.cancel_event,
                     progress_cb=lambda downloaded, total: self.progress.emit(downloaded, total),
                 )
+            elif self.mode == "saliency":
+                path = download_saliency_model(
+                    self.dest_path,
+                    timeout=20.0,
+                    cancel_event=self.cancel_event,
+                    progress_cb=lambda downloaded, total: self.progress.emit(downloaded, total),
+                )
             else:
                 path = download_yolo_model(
                     self.dest_path,
@@ -279,6 +288,9 @@ class MainWindow(QMainWindow):
         )
         self.filter_bar.download_animal_eye_model_requested.connect(
             self._on_download_animal_eye_model_requested
+        )
+        self.filter_bar.download_saliency_model_requested.connect(
+            self._on_download_saliency_model_requested
         )
         root_layout.addWidget(self.filter_bar)
 
@@ -870,6 +882,15 @@ class MainWindow(QMainWindow):
             return
         self._start_model_download("animal_eye", dest, "正在下载动物眼关键点模型…")
 
+    def _on_download_saliency_model_requested(self) -> None:
+        if self._model_thread is not None and self._model_thread.isRunning():
+            return
+        dest = get_models_dir() / SALIENCY_MODEL_FILENAME
+        if dest.is_file():
+            self.filter_bar.refresh_saliency_model_status(True)
+            return
+        self._start_model_download("saliency", dest, "正在下载通用主体模型…")
+
     def _start_model_download(self, mode: str, dest: Path, status_text: str) -> None:
         self._model_mode = mode
         self._model_cancel_event = threading.Event()
@@ -894,6 +915,8 @@ class MainWindow(QMainWindow):
             self.filter_bar.refresh_bird_eye_model_status(False, downloading=True)
         elif mode == "animal_eye":
             self.filter_bar.refresh_animal_eye_model_status(False, downloading=True)
+        elif mode == "saliency":
+            self.filter_bar.refresh_saliency_model_status(False, downloading=True)
         else:
             self.filter_bar.refresh_model_status(False, downloading=True)
         self.statusBar().showMessage(status_text)
@@ -911,6 +934,10 @@ class MainWindow(QMainWindow):
             )
         elif self._model_mode == "animal_eye":
             self.filter_bar.refresh_animal_eye_model_status(
+                False, downloading=True, progress_pct=pct
+            )
+        elif self._model_mode == "saliency":
+            self.filter_bar.refresh_saliency_model_status(
                 False, downloading=True, progress_pct=pct
             )
         else:
@@ -933,6 +960,10 @@ class MainWindow(QMainWindow):
             self.filter_bar.refresh_animal_eye_model_status(True)
             self.statusBar().showMessage("动物眼关键点模型下载完成，已可立即使用", 5000)
             return
+        if self._model_mode == "saliency":
+            self.filter_bar.refresh_saliency_model_status(True)
+            self.statusBar().showMessage("通用主体模型下载完成，已可立即使用", 5000)
+            return
         self.filter_bar.refresh_model_status(True)
         self.filter_bar.refresh_face_model_status(
             (get_models_dir() / YUNET_MODEL_FILENAME).is_file()
@@ -953,6 +984,9 @@ class MainWindow(QMainWindow):
         elif self._model_mode == "animal_eye":
             self.filter_bar.refresh_animal_eye_model_status(False)
             self.statusBar().showMessage("动物眼关键点模型下载失败", 5000)
+        elif self._model_mode == "saliency":
+            self.filter_bar.refresh_saliency_model_status(False)
+            self.statusBar().showMessage("通用主体模型下载失败", 5000)
         else:
             self.filter_bar.refresh_model_status(False)
             self.statusBar().showMessage("物体识别模型下载失败", 5000)

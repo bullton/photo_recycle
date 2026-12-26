@@ -168,6 +168,34 @@ def get_animal_eye_model_urls() -> list[str]:
     return ordered
 
 
+SALIENCY_MODEL_FILENAME: str = "u2netp.onnx"
+SALIENCY_MODEL_URL: str = (
+    "https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx"
+)
+SALIENCY_MODEL_HF_URL: str = (
+    "https://huggingface.co/nfa04/u2netp-onnx/resolve/main/u2netp.onnx"
+)
+SALIENCY_MODEL_MIRROR_URL: str = (
+    "https://hf-mirror.com/nfa04/u2netp-onnx/resolve/main/u2netp.onnx"
+)
+
+
+def get_saliency_model_urls() -> list[str]:
+    """Return ordered, deduplicated candidate URLs for u2netp.onnx."""
+    urls: list[str] = []
+    endpoint = os.environ.get("PHOTO_RECYCLE_HF_ENDPOINT", "").strip()
+    if endpoint:
+        urls.append(f"{endpoint.rstrip('/')}/nfa04/u2netp-onnx/resolve/main/u2netp.onnx")
+    urls.extend([SALIENCY_MODEL_URL, SALIENCY_MODEL_HF_URL, SALIENCY_MODEL_MIRROR_URL])
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for candidate in urls:
+        if candidate and candidate not in seen:
+            seen.add(candidate)
+            ordered.append(candidate)
+    return ordered
+
+
 def get_app_dir() -> Path:
     """Return application installation/project root directory."""
     if getattr(sys, "frozen", False):

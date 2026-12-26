@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 from photo_recycle.config import (
     ANIMAL_EYE_MODEL_FILENAME,
     BIRD_EYE_MODEL_FILENAME,
+    SALIENCY_MODEL_FILENAME,
     YOLO_MODEL_FILENAME,
     YUNET_MODEL_FILENAME,
     QualityThresholds,
@@ -57,6 +58,7 @@ class FilterBar(QWidget):
     download_face_model_requested = Signal()
     download_bird_eye_model_requested = Signal()
     download_animal_eye_model_requested = Signal()
+    download_saliency_model_requested = Signal()
     force_reanalyze_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -98,6 +100,9 @@ class FilterBar(QWidget):
         self.refresh_bird_eye_model_status((get_models_dir() / BIRD_EYE_MODEL_FILENAME).is_file())
         self.refresh_animal_eye_model_status(
             (get_models_dir() / ANIMAL_EYE_MODEL_FILENAME).is_file()
+        )
+        self.refresh_saliency_model_status(
+            (get_models_dir() / SALIENCY_MODEL_FILENAME).is_file()
         )
 
     def _build_ui(self) -> None:
@@ -325,36 +330,50 @@ class FilterBar(QWidget):
         self.chk_hide_paired_jpg.toggled.connect(self._emit_criteria)
         cfg_row.addWidget(self.chk_hide_paired_jpg)
 
-        self.btn_yolo_model = QPushButton()
-        self.btn_yolo_model.setToolTip("下载 YOLOv8n ONNX 物体识别模型（约 12MB），用于主体焦点检测")
-        self.btn_yolo_model.clicked.connect(self.download_model_requested)
-        cfg_row.addWidget(self.btn_yolo_model)
-
-        self.btn_face_model = QPushButton()
-        self.btn_face_model.setToolTip("下载 YuNet 人像眼部模型（约 0.2MB），用于人眼 100% 合焦")
-        self.btn_face_model.clicked.connect(self.download_face_model_requested)
-        cfg_row.addWidget(self.btn_face_model)
-
-        self.btn_bird_eye_model = QPushButton()
-        self.btn_bird_eye_model.setToolTip(
-            "下载 CUB-200 鸟眼关键点模型（约 47MB，GPL-3.0），用于鸟类双眼 100% 合焦"
-        )
-        self.btn_bird_eye_model.clicked.connect(self.download_bird_eye_model_requested)
-        cfg_row.addWidget(self.btn_bird_eye_model)
-
-        self.btn_animal_eye_model = QPushButton()
-        self.btn_animal_eye_model.setToolTip(
-            "下载 RTMPose AP-10K 动物眼关键点模型（约 51MB，Apache-2.0），自动解压 end2end.onnx"
-        )
-        self.btn_animal_eye_model.clicked.connect(self.download_animal_eye_model_requested)
-        cfg_row.addWidget(self.btn_animal_eye_model)
-
         cfg_row.addStretch(1)
 
         btn_reset_th = QPushButton("重置默认阈值")
         btn_reset_th.clicked.connect(self._reset_thresholds)
         cfg_row.addWidget(btn_reset_th)
         drawer_layout.addLayout(cfg_row)
+
+        model_row = QHBoxLayout()
+        model_row.setSpacing(8)
+        model_row.addWidget(QLabel("AI 模型:"))
+
+        self.btn_yolo_model = QPushButton()
+        self.btn_yolo_model.setToolTip("下载 YOLOv8n ONNX 物体识别模型（约 12MB），用于主体焦点检测")
+        self.btn_yolo_model.clicked.connect(self.download_model_requested)
+        model_row.addWidget(self.btn_yolo_model)
+
+        self.btn_face_model = QPushButton()
+        self.btn_face_model.setToolTip("下载 YuNet 人像眼部模型（约 0.2MB），用于人眼 100% 合焦")
+        self.btn_face_model.clicked.connect(self.download_face_model_requested)
+        model_row.addWidget(self.btn_face_model)
+
+        self.btn_bird_eye_model = QPushButton()
+        self.btn_bird_eye_model.setToolTip(
+            "下载 CUB-200 鸟眼关键点模型（约 47MB，GPL-3.0），用于鸟类双眼 100% 合焦"
+        )
+        self.btn_bird_eye_model.clicked.connect(self.download_bird_eye_model_requested)
+        model_row.addWidget(self.btn_bird_eye_model)
+
+        self.btn_animal_eye_model = QPushButton()
+        self.btn_animal_eye_model.setToolTip(
+            "下载 RTMPose AP-10K 动物眼关键点模型（约 51MB，Apache-2.0），自动解压 end2end.onnx"
+        )
+        self.btn_animal_eye_model.clicked.connect(self.download_animal_eye_model_requested)
+        model_row.addWidget(self.btn_animal_eye_model)
+
+        self.btn_saliency_model = QPushButton()
+        self.btn_saliency_model.setToolTip(
+            "下载 U²-Net-P 通用前景分割模型（约 4.4MB，Apache-2.0），用于任意主体像素级合焦"
+        )
+        self.btn_saliency_model.clicked.connect(self.download_saliency_model_requested)
+        model_row.addWidget(self.btn_saliency_model)
+
+        model_row.addStretch(1)
+        drawer_layout.addLayout(model_row)
 
         th_layout = QHBoxLayout()
         th_layout.setSpacing(12)
@@ -502,6 +521,30 @@ class FilterBar(QWidget):
             return
         self.btn_animal_eye_model.setText("下载动物眼模型 (~51MB)")
         self.btn_animal_eye_model.setEnabled(True)
+
+    def refresh_saliency_model_status(
+        self,
+        available: bool,
+        *,
+        downloading: bool = False,
+        progress_pct: int | None = None,
+    ) -> None:
+        """Update the U2-Net-P generic subject saliency model entry."""
+        if downloading:
+            text = (
+                f"下载主体模型… {progress_pct}%"
+                if progress_pct is not None
+                else "下载主体模型…"
+            )
+            self.btn_saliency_model.setText(text)
+            self.btn_saliency_model.setEnabled(False)
+            return
+        if available:
+            self.btn_saliency_model.setText("主体模型: 已就绪")
+            self.btn_saliency_model.setEnabled(False)
+            return
+        self.btn_saliency_model.setText("下载通用主体模型 (~4.4MB)")
+        self.btn_saliency_model.setEnabled(True)
 
     def refresh_ai_backend_status(self) -> None:
         """Update the shared AI checkbox from the active cross-platform backend."""
