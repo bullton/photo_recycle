@@ -1,6 +1,6 @@
 # PhotoRecycle Sprint 任务看板（Sprint Board）
 
-> **当前阶段**：`v0.3.0` 已收官；**Sprint 5（v0.3.1 航空摄影飞机焦点深度优化）** 串行推进中：`US-27`（`PO Acceptance` `6722811`）──▶ `US-28`（`PO Acceptance`）──▶ `US-29`（`Spec Ready`）
+> **当前阶段**：`v0.3.0` 已收官；**Sprint 5（v0.3.1 航空摄影飞机焦点深度优化）** 全部 3 项已完成独立 QA 并停在里程碑 **Gate 4**：`US-27`（`6722811`）──▶ `US-28`（`809b633`）──▶ `US-29`（`PO Acceptance`）
 > **参考规划文档**：[V0_3_0_PLAN.md](../docs/V0_3_0_PLAN.md)（v0.3.0 总规划）、[WINDOWS_ADAPTATION_PLAN.md](../docs/WINDOWS_ADAPTATION_PLAN.md)（M0–M4 已完成）、[PRODUCT_ROADMAP.md](../docs/PRODUCT_ROADMAP.md)  
 > **流程规范真相源**：[rules.md](rules.md)
 
@@ -143,7 +143,7 @@ US-23 (锐度排序 + Top-3 + 2×局部复检) ──▶ US-24 (U²-Net-P 深度
 | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
 | `US-27` | 方案 A — 飞机轮廓掩码与航空几何姿态部位焦点引擎（零新模型） | P0 | PO (auto-committed) | `PO Acceptance` | 0 | [US-27.md](specs/US-27.md) | [REV-27.md](reviews/REV-27.md) | v0.3.1 Step 1；4 文件；第 1 轮 QA `PASS`（`24 passed`，0 Blocker/0 Major），已本地 `auto-committed` 待 Gate 4 |
 | `US-28` | 方案 B 核心 — `YOLO-World-s` 航空部件 ONNX 推理器与 6KB 固化 CLIP 提示词向量 | P1 | PO (auto-committed) | `PO Acceptance` | 0 | [US-28.md](specs/US-28.md) | [REV-28.md](reviews/REV-28.md) | v0.3.1 Step 2；5 文件；第 1 轮 QA `PASS`（`34 passed`，6KB 真实 CLIP 向量已核验，0 Blocker/0 Major），已本地 `auto-committed` 待 Gate 4 |
-| `US-29` | 飞机部位模型 UI 一键下载入口与 `v0.3.1` 版本收官 | P1 | Tech Lead → Developer | `Spec Ready` | 0 | [US-29.md](specs/US-29.md) | - | v0.3.1 Step 3；6 小文件；依赖 `US-28`；`model_row` 下载按钮 + `0.3.1` 版本与 CHANGELOG 收官 |
+| `US-29` | 飞机部位模型 UI 一键下载入口与 `v0.3.1` 版本收官 | P1 | PO (auto-committed) | `PO Acceptance` | 0 | [US-29.md](specs/US-29.md) | [REV-29.md](reviews/REV-29.md) | v0.3.1 Step 3；6 小文件；第 1 轮 QA `PASS`（`48 passed` + `test_version` `1 passed`，零缺陷），已本地 `auto-committed` 待 Gate 4 |
 
 ### Sprint 5（v0.3.1）严格串行执行依赖链
 ```text
@@ -191,6 +191,7 @@ US-27 (方案 A: 轮廓掩码 + PCA 姿态 + 部位特征 + Tier 3) ──▶ US
 | 2026-12-26 | **Gate 1（v0.3.0 / Sprint 4）** | `US-23`~`US-26` | PO 已确认 v0.3.0 总规划（[V0_3_0_PLAN.md](../docs/V0_3_0_PLAN.md)）及 `US-23`~`US-26` 四份 Spec，批准交由外部开发窗口按 `US-23 → US-24 → US-25 → US-26` 严格串行推进。 | ✅ 已关闭 |
 | 2026-12-26 | **Gate 4（Sprint 4 / v0.3.0 里程碑）** | `US-23`~`US-26` | `US-23`~`US-26` 全部一次通过独立 QA（[REV-23.md](reviews/REV-23.md)~[REV-26.md](reviews/REV-26.md) 均为 `PASS`）并经 PO 实机验收关闭（小鸟识别效果显著提升）；同步完成 `__version__ = "0.3.0"`、`CHANGELOG.md`、`README.md` 与 OpenCV 5 `FaceDetectorYN` 启动告警静音修复。 | ✅ 已关闭 |
 | 2026-12-26 | **Gate 1（v0.3.1 / Sprint 5）** | `US-27`~`US-29` | PO 拍板采用路线 2（方案 A 轮廓几何 + 方案 B `YOLO-World-s` 固化 6KB CLIP 航空部位 ONNX），目标版本 `v0.3.1`，批准交由 `/teamwork` 串行推进 `US-27 → US-28 → US-29`。 | ✅ 已关闭 |
+| 2026-12-26 | **Gate 4（Sprint 5 / v0.3.1 里程碑）** | `US-27`~`US-29` | `US-27`~`US-29` 全部第 1 轮一次通过独立 QA（[REV-27.md](reviews/REV-27.md)~[REV-29.md](reviews/REV-29.md) 均为 `PASS`，0 Blocker / 0 Major，真实 6KB CLIP 向量与零 `.onnx` 跟踪均已核验，最终聚合回归 `49 passed`）并完成 3 次独立本地 commit（未 push），等待 PO 实机航空照片验收与发布决策。 | ⏸️ 等待 PO 验收 |
 
 ---
 
@@ -208,7 +209,7 @@ US-27 (方案 A: 轮廓掩码 + PCA 姿态 + 部位特征 + Tier 3) ──▶ US
 - **US-20（双击照片独立多布局自由缩放检视窗，P1）**：✅ 已完成（`Done`）
 - **US-21 + US-22（跨主流软件 XMP/JPEG 无损星级编辑与全界面打星，P1）**：✅ 已完成（`Done`）
 - **Sprint 4（v0.3.0 识别率与精准合焦升级：`US-23`~`US-26`，P0/P1）**：✅ 已完成（全部 `Done`，PO 实机验收通过）
-- **Sprint 5（v0.3.1 航空摄影飞机焦点深度优化：`US-27`~`US-29`，P0/P1）**：🔄 已批准执行（`US-27` `In Progress`，`US-28`~`US-29` 串行待续）
+- **Sprint 5（v0.3.1 航空摄影飞机焦点深度优化：`US-27`~`US-29`，P0/P1）**：⏸️ 全部 `PO Acceptance`（`REV-27`~`REV-29` 均一次 `PASS`，停在里程碑 Gate 4 待 PO 验收与发布）
 - **已知问题（Mac 端待复现）**：`REV-18` 记录的 `test_scanner_db` / `test_rating` 各 1 项在 Windows 端实测通过（`2 passed`），保留给 Mac 端单独复现
 - **M5（打包与文档，P2）**：`W5-1`~`W5-2`（待 v0.3.0 实测稳定后启动）
 - **v0.4.0+ 延展候选**：轻量 MegaDetector v6（<60MB ONNX）生态全物种召回、相机 MakerNote 原生 AF 点解析

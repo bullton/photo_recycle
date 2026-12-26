@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from photo_recycle.config import (
+    AIRCRAFT_PART_MODEL_FILENAME,
     ANIMAL_EYE_MODEL_FILENAME,
     BIRD_EYE_MODEL_FILENAME,
     SALIENCY_MODEL_FILENAME,
@@ -62,6 +63,7 @@ class FilterBar(QWidget):
     download_bird_eye_model_requested = Signal()
     download_animal_eye_model_requested = Signal()
     download_saliency_model_requested = Signal()
+    download_aircraft_part_model_requested = Signal()
     force_reanalyze_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -106,6 +108,9 @@ class FilterBar(QWidget):
         )
         self.refresh_saliency_model_status(
             (get_models_dir() / SALIENCY_MODEL_FILENAME).is_file()
+        )
+        self.refresh_aircraft_part_model_status(
+            (get_models_dir() / AIRCRAFT_PART_MODEL_FILENAME).is_file()
         )
 
     def _build_ui(self) -> None:
@@ -341,7 +346,7 @@ class FilterBar(QWidget):
         drawer_layout.addLayout(cfg_row)
 
         model_row = QHBoxLayout()
-        model_row.setSpacing(8)
+        model_row.setSpacing(6)
         model_row.addWidget(QLabel("AI 模型:"))
 
         self.combo_yolo_variant = QComboBox()
@@ -363,20 +368,6 @@ class FilterBar(QWidget):
         self.btn_face_model.clicked.connect(self.download_face_model_requested)
         model_row.addWidget(self.btn_face_model)
 
-        self.btn_bird_eye_model = QPushButton()
-        self.btn_bird_eye_model.setToolTip(
-            "下载 CUB-200 鸟眼关键点模型（约 47MB，GPL-3.0），用于鸟类双眼 100% 合焦"
-        )
-        self.btn_bird_eye_model.clicked.connect(self.download_bird_eye_model_requested)
-        model_row.addWidget(self.btn_bird_eye_model)
-
-        self.btn_animal_eye_model = QPushButton()
-        self.btn_animal_eye_model.setToolTip(
-            "下载 RTMPose AP-10K 动物眼关键点模型（约 51MB，Apache-2.0），自动解压 end2end.onnx"
-        )
-        self.btn_animal_eye_model.clicked.connect(self.download_animal_eye_model_requested)
-        model_row.addWidget(self.btn_animal_eye_model)
-
         self.btn_saliency_model = QPushButton()
         self.btn_saliency_model.setToolTip(
             "下载 U²-Net-P 通用前景分割模型（约 4.4MB，Apache-2.0），用于任意主体像素级合焦"
@@ -386,6 +377,34 @@ class FilterBar(QWidget):
 
         model_row.addStretch(1)
         drawer_layout.addLayout(model_row)
+
+        model_row_specialized = QHBoxLayout()
+        model_row_specialized.setSpacing(6)
+        model_row_specialized.addWidget(QLabel("专项模型:"))
+
+        self.btn_bird_eye_model = QPushButton()
+        self.btn_bird_eye_model.setToolTip(
+            "下载 CUB-200 鸟眼关键点模型（约 47MB，GPL-3.0），用于鸟类双眼 100% 合焦"
+        )
+        self.btn_bird_eye_model.clicked.connect(self.download_bird_eye_model_requested)
+        model_row_specialized.addWidget(self.btn_bird_eye_model)
+
+        self.btn_animal_eye_model = QPushButton()
+        self.btn_animal_eye_model.setToolTip(
+            "下载 RTMPose AP-10K 动物眼关键点模型（约 51MB，Apache-2.0），自动解压 end2end.onnx"
+        )
+        self.btn_animal_eye_model.clicked.connect(self.download_animal_eye_model_requested)
+        model_row_specialized.addWidget(self.btn_animal_eye_model)
+
+        self.btn_aircraft_part_model = QPushButton()
+        self.btn_aircraft_part_model.setToolTip(
+            "下载航空部位模型 YOLO-World-s（约 49MB，AGPL-3.0 权重），精准识别飞机座舱/机头/机身文字/尾喷口/垂尾"
+        )
+        self.btn_aircraft_part_model.clicked.connect(self.download_aircraft_part_model_requested)
+        model_row_specialized.addWidget(self.btn_aircraft_part_model)
+
+        model_row_specialized.addStretch(1)
+        drawer_layout.addLayout(model_row_specialized)
 
         th_layout = QHBoxLayout()
         th_layout.setSpacing(12)
@@ -575,6 +594,30 @@ class FilterBar(QWidget):
             return
         self.btn_saliency_model.setText("下载通用主体模型 (~4.4MB)")
         self.btn_saliency_model.setEnabled(True)
+
+    def refresh_aircraft_part_model_status(
+        self,
+        available: bool,
+        *,
+        downloading: bool = False,
+        progress_pct: int | None = None,
+    ) -> None:
+        """Update the YOLO-World-s aircraft part model entry."""
+        if downloading:
+            text = (
+                f"飞机部位下载中… {progress_pct}%"
+                if progress_pct is not None
+                else "飞机部位下载中…"
+            )
+            self.btn_aircraft_part_model.setText(text)
+            self.btn_aircraft_part_model.setEnabled(False)
+            return
+        if available:
+            self.btn_aircraft_part_model.setText("飞机部位: 已就绪")
+            self.btn_aircraft_part_model.setEnabled(False)
+            return
+        self.btn_aircraft_part_model.setText("下载飞机部位模型 (~49MB)")
+        self.btn_aircraft_part_model.setEnabled(True)
 
     def refresh_ai_backend_status(self) -> None:
         """Update the shared AI checkbox from the active cross-platform backend."""

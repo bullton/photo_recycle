@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 
 from photo_recycle import __version__
 from photo_recycle.config import (
+    AIRCRAFT_PART_MODEL_FILENAME,
     ANIMAL_EYE_MODEL_FILENAME,
     BIRD_EYE_MODEL_FILENAME,
     SALIENCY_MODEL_FILENAME,
@@ -34,6 +35,7 @@ from photo_recycle.config import (
     get_models_dir,
     get_yolo_model_filename,
 )
+from photo_recycle.core.aircraft_focus import download_aircraft_part_model
 from photo_recycle.core.ai.animal_eye import download_animal_eye_model, download_bird_eye_model
 from photo_recycle.core.ai.onnx_face import download_yunet_model
 from photo_recycle.core.ai.saliency import download_saliency_model
@@ -181,6 +183,13 @@ class _ModelDownloadWorker(QObject):
                     cancel_event=self.cancel_event,
                     progress_cb=lambda downloaded, total: self.progress.emit(downloaded, total),
                 )
+            elif self.mode == "aircraft_part":
+                path = download_aircraft_part_model(
+                    self.dest_path,
+                    timeout=20.0,
+                    cancel_event=self.cancel_event,
+                    progress_cb=lambda downloaded, total: self.progress.emit(downloaded, total),
+                )
             else:
                 path = download_yolo_model(
                     self.dest_path,
@@ -295,6 +304,9 @@ class MainWindow(QMainWindow):
         )
         self.filter_bar.download_saliency_model_requested.connect(
             self._on_download_saliency_model_requested
+        )
+        self.filter_bar.download_aircraft_part_model_requested.connect(
+            self._on_download_aircraft_part_model_requested
         )
         root_layout.addWidget(self.filter_bar)
 
@@ -906,6 +918,15 @@ class MainWindow(QMainWindow):
             return
         self._start_model_download("saliency", dest, "正在下载通用主体模型…")
 
+    def _on_download_aircraft_part_model_requested(self) -> None:
+        if self._model_thread is not None and self._model_thread.isRunning():
+            return
+        dest = get_models_dir() / AIRCRAFT_PART_MODEL_FILENAME
+        if dest.is_file():
+            self.filter_bar.refresh_aircraft_part_model_status(True)
+            return
+        self._start_model_download("aircraft_part", dest, "正在下载飞机部位模型…")
+
     def _start_model_download(
         self,
         mode: str,
@@ -940,6 +961,8 @@ class MainWindow(QMainWindow):
             self.filter_bar.refresh_animal_eye_model_status(False, downloading=True)
         elif mode == "saliency":
             self.filter_bar.refresh_saliency_model_status(False, downloading=True)
+        elif mode == "aircraft_part":
+            self.filter_bar.refresh_aircraft_part_model_status(False, downloading=True)
         else:
             self.filter_bar.refresh_model_status(False, downloading=True)
         self.statusBar().showMessage(status_text)
@@ -961,6 +984,10 @@ class MainWindow(QMainWindow):
             )
         elif self._model_mode == "saliency":
             self.filter_bar.refresh_saliency_model_status(
+                False, downloading=True, progress_pct=pct
+            )
+        elif self._model_mode == "aircraft_part":
+            self.filter_bar.refresh_aircraft_part_model_status(
                 False, downloading=True, progress_pct=pct
             )
         else:
@@ -987,6 +1014,10 @@ class MainWindow(QMainWindow):
             self.filter_bar.refresh_saliency_model_status(True)
             self.statusBar().showMessage("通用主体模型下载完成，已可立即使用", 5000)
             return
+        if self._model_mode == "aircraft_part":
+            self.filter_bar.refresh_aircraft_part_model_status(True)
+            self.statusBar().showMessage("飞机部位模型下载完成，已可立即使用", 5000)
+            return
         selected_variant = self.filter_bar.selected_yolo_variant()
         selected_avail = (get_models_dir() / get_yolo_model_filename(selected_variant)).is_file()
         self.filter_bar.refresh_model_status(selected_avail, variant=selected_variant)
@@ -1012,6 +1043,9 @@ class MainWindow(QMainWindow):
         elif self._model_mode == "saliency":
             self.filter_bar.refresh_saliency_model_status(False)
             self.statusBar().showMessage("通用主体模型下载失败", 5000)
+        elif self._model_mode == "aircraft_part":
+            self.filter_bar.refresh_aircraft_part_model_status(False)
+            self.statusBar().showMessage("飞机部位模型下载失败", 5000)
         else:
             selected_variant = self.filter_bar.selected_yolo_variant()
             selected_avail = (get_models_dir() / get_yolo_model_filename(selected_variant)).is_file()

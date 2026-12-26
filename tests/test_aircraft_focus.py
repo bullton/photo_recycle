@@ -520,3 +520,52 @@ def test_aircraft_part_download_reset_and_cascade_fallback_to_heuristic(
 
     # Restore clean default singleton reference for other tests
     aircraft_focus._DEFAULT_AIRCRAFT_DETECTOR = None
+
+
+def test_filter_bar_aircraft_part_model_button_states_and_signal(
+    qtbot,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from photo_recycle.ui.filter_bar import FilterBar
+
+    monkeypatch.setenv("PHOTO_RECYCLE_MODEL_DIR", str(tmp_path))
+    bar = FilterBar()
+    qtbot.addWidget(bar)
+
+    # Missing model -> enabled download button, clicking emits signal
+    assert bar.btn_aircraft_part_model.text() == "下载飞机部位模型 (~49MB)"
+    assert bar.btn_aircraft_part_model.isEnabled() is True
+    assert "YOLO-World-s" in bar.btn_aircraft_part_model.toolTip()
+
+    emitted: list[bool] = []
+    bar.download_aircraft_part_model_requested.connect(lambda: emitted.append(True))
+    bar.btn_aircraft_part_model.click()
+    assert emitted == [True]
+
+    # Downloading with/without progress percentage -> disabled
+    bar.refresh_aircraft_part_model_status(False, downloading=True, progress_pct=42)
+    assert bar.btn_aircraft_part_model.text() == "飞机部位下载中… 42%"
+    assert bar.btn_aircraft_part_model.isEnabled() is False
+
+    bar.refresh_aircraft_part_model_status(False, downloading=True, progress_pct=None)
+    assert bar.btn_aircraft_part_model.text() == "飞机部位下载中…"
+    assert bar.btn_aircraft_part_model.isEnabled() is False
+
+    # Ready -> disabled with ready label
+    bar.refresh_aircraft_part_model_status(True)
+    assert bar.btn_aircraft_part_model.text() == "飞机部位: 已就绪"
+    assert bar.btn_aircraft_part_model.isEnabled() is False
+
+
+def test_version_0_3_1_consistency() -> None:
+    import tomllib
+    import photo_recycle
+
+    root = Path(__file__).resolve().parents[1]
+    pyproject_data = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    changelog_text = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+
+    assert photo_recycle.__version__ == "0.3.1"
+    assert pyproject_data["project"]["version"] == "0.3.1"
+    assert "## [0.3.1]" in changelog_text
