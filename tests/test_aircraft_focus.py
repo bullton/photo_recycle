@@ -2,19 +2,32 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+import threading
+import urllib.error
+
 import cv2
 import numpy as np
+import pytest
 
-from photo_recycle.core import focus_detector
+from photo_recycle import config as pr_config
+from photo_recycle.core import aircraft_focus, focus_detector
 from photo_recycle.core.aircraft_focus import (
     AIRCRAFT_PART_LABELS,
+    AIRCRAFT_PART_PROMPTS,
     AIRPLANE_CLASS_ID,
+    AircraftPartDetection,
+    AircraftPartDetector,
+    decode_aircraft_world_output,
     detect_aircraft_focus,
+    download_aircraft_part_model,
     estimate_aircraft_view,
     extract_aircraft_mask,
+    load_aircraft_prompt_embeddings,
+    select_primary_aircraft_part,
 )
 from photo_recycle.core.yolo_detector import YoloDetection
-from photo_recycle.models.types import VisionMetrics
+from photo_recycle.models.types import FocusResult, VisionMetrics
 from photo_recycle.ui.inspector_panel import _focus_label_tier
 
 
@@ -253,3 +266,257 @@ def test_inspector_focus_tier_treats_aircraft_parts_as_tier3_upgrade() -> None:
     assert _focus_label_tier("人眼") == 3
     assert _focus_label_tier("主体") == 1
     assert _focus_label_tier("中心") == 0
+
+
+def test_aircraft_prompt_embeddings_file_valid_and_semantically_coherent() -> None:
+    npz_path = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "photo_recycle"
+        / "core"
+        / "ai"
+        / "aircraft_prompts_clip_vitb32.npz"
+    )
+    assert npz_path.is_file()
+    assert npz_path.stat().st_size < 20_000
+
+    with np.load(npz_path, allow_pickle=False) as raw:
+        assert "prompts" in raw and "embeddings" in raw
+        assert [str(p) for p in raw["prompts"].tolist()] == [p[0] for p in AIRCRAFT_PART_PROMPTS]
+        assert raw["embeddings"].dtype == np.float16
+
+    txt_feats = load_aircraft_prompt_embeddings()
+    assert txt_feats.dtype == np.float32
+    assert txt_feats.shape == (1, 6, 512)
+    assert np.all(np.isfinite(txt_feats))
+
+    emb = txt_feats[0]
+    norms = np.linalg.norm(emb, axis=-1)
+    assert np.all((norms >= 0.98) & (norms <= 1.02))
+
+    cos_cockpit_windows = float(np.dot(emb[0], emb[1]))
+    cos_cockpit_nozzle = float(np.dot(emb[0], emb[4]))
+    assert cos_cockpit_windows > 0.70
+    assert cos_cockpit_nozzle < cos_cockpit_windows
+
+
+def test_decode_aircraft_world_output_applies_sigmoid_and_nms() -> None:
+    # Original ROI 400x200 letterboxed to 640x640 -> scale=1.6, pad_x=0, pad_y=160
+    orig_w, orig_h = 400, 200
+    scale, pad_x, pad_y = 1.6, 0, 160
+
+    # Output layout: [1, 4 + 6, num_anchors] with raw logits (< 0 and > 1)
+    raw = np.full((1, 10, 4), -5.0, dtype=np.float32)
+
+    # Anchor 0: high-logit cockpit centered at orig (80, 70) -> canvas (128, 272), size (64, 48)
+    raw[0, :4, 0] = [128.0, 272.0, 64.0, 48.0]
+    raw[0, 4 + 0, 0] = 2.5  # sigmoid ~ 0.9241
+
+    # Anchor 1: overlapping lower-logit cockpit duplicate (must be suppressed by NMS)
+    raw[0, :4, 1] = [132.0, 274.0, 64.0, 48.0]
+    raw[0, 4 + 0, 1] = 1.2  # sigmoid ~ 0.7685
+
+    # Anchor 2: distinct vertical tail fin at orig (320, 60) -> canvas (512, 256), size (96, 80)
+    raw[0, :4, 2] = [512.0, 256.0, 96.0, 80.0]
+    raw[0, 4 + 5, 2] = 1.8  # sigmoid ~ 0.8581
+
+    # Anchor 3: below-threshold noise box
+    raw[0, :4, 3] = [320.0, 320.0, 40.0, 40.0]
+    raw[0, 4 + 2, 3] = -3.0  # sigmoid ~ 0.0474
+
+    parts = decode_aircraft_world_output(
+        raw, orig_w=orig_w, orig_h=orig_h, scale=scale, pad_x=pad_x, pad_y=pad_y
+    )
+    assert len(parts) == 2
+    by_label = {p.label: p for p in parts}
+    assert set(by_label.keys()) == {"飞机座舱", "飞机垂尾"}
+
+    cockpit = by_label["飞机座舱"]
+    assert abs(cockpit.confidence - 0.9241) < 0.01
+    assert cockpit.box[0] == pytest.approx(0.15, abs=0.01)
+    assert cockpit.box[1] == pytest.approx(0.275, abs=0.01)
+    assert cockpit.box[2] == pytest.approx(0.25, abs=0.01)
+    assert cockpit.box[3] == pytest.approx(0.425, abs=0.01)
+
+    tail = by_label["飞机垂尾"]
+    assert abs(tail.confidence - 0.8581) < 0.01
+    assert tail.box[0] == pytest.approx(0.725, abs=0.01)
+    assert tail.box[1] == pytest.approx(0.175, abs=0.01)
+    assert tail.box[2] == pytest.approx(0.875, abs=0.01)
+    assert tail.box[3] == pytest.approx(0.425, abs=0.01)
+
+    # Already-probability input in [0, 1] must NOT be double-sigmoided
+    prob = np.zeros((1, 10, 1), dtype=np.float32)
+    prob[0, :4, 0] = [128.0, 272.0, 64.0, 48.0]
+    prob[0, 4 + 0, 0] = 0.82
+    prob_parts = decode_aircraft_world_output(
+        prob, orig_w=orig_w, orig_h=orig_h, scale=scale, pad_x=pad_x, pad_y=pad_y
+    )
+    assert len(prob_parts) == 1
+    assert prob_parts[0].confidence == pytest.approx(0.82, abs=0.001)
+
+
+def test_select_primary_aircraft_part_prefers_sharp_cockpit_and_handles_rear() -> None:
+    assert select_primary_aircraft_part([]) is None
+
+    # Create synthetic ROI (400x300) with crisp checkerboard in left region & smooth gray elsewhere
+    roi = np.full((300, 400, 3), 128, dtype=np.uint8)
+    cb_y, cb_x = np.indices((90, 90))
+    cb = ((((cb_y // 4) + (cb_x // 4)) % 2) * 255).astype(np.uint8)
+    roi[90:180, 40:130] = np.stack([cb, cb, cb], axis=2)
+
+    cockpit = AircraftPartDetection(
+        part_index=0,
+        label="飞机座舱",
+        confidence=0.72,
+        box=(0.10, 0.30, 0.325, 0.60),
+        priority_weight=1.35,
+    )
+    blurry_tail = AircraftPartDetection(
+        part_index=5,
+        label="飞机垂尾",
+        confidence=0.78,
+        box=(0.72, 0.15, 0.94, 0.55),
+        priority_weight=1.02,
+    )
+    assert select_primary_aircraft_part([cockpit, blurry_tail], roi) is cockpit
+
+    # Rear view: sharp exhaust nozzle vs blurry vertical tail -> selects exhaust nozzle
+    rear_roi = np.full((300, 400, 3), 128, dtype=np.uint8)
+    rear_roi[130:220, 155:245] = np.stack([cb, cb, cb], axis=2)
+    nozzle = AircraftPartDetection(
+        part_index=4,
+        label="飞机尾喷口",
+        confidence=0.66,
+        box=(0.3875, 0.4333, 0.6125, 0.7333),
+        priority_weight=1.12,
+    )
+    rear_tail = AircraftPartDetection(
+        part_index=5,
+        label="飞机垂尾",
+        confidence=0.68,
+        box=(0.3875, 0.0667, 0.6125, 0.3667),
+        priority_weight=1.02,
+    )
+    assert select_primary_aircraft_part([nozzle, rear_tail], rear_roi) is nozzle
+
+    # Rear view: sharp vertical tail vs blurry exhaust nozzle -> selects vertical tail
+    rear_tail_sharp_roi = np.full((300, 400, 3), 128, dtype=np.uint8)
+    rear_tail_sharp_roi[20:110, 155:245] = np.stack([cb, cb, cb], axis=2)
+    assert select_primary_aircraft_part([nozzle, rear_tail], rear_tail_sharp_roi) is rear_tail
+
+
+def test_aircraft_part_download_reset_and_cascade_fallback_to_heuristic(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PHOTO_RECYCLE_MODEL_DIR", str(tmp_path))
+    monkeypatch.setenv("PHOTO_RECYCLE_HF_ENDPOINT", "https://mirror.example.local")
+    urls = pr_config.get_aircraft_part_model_urls()
+    assert urls[0].startswith("https://mirror.example.local/")
+    assert pr_config.AIRCRAFT_PART_MODEL_URL in urls
+    assert pr_config.AIRCRAFT_PART_MODEL_MIRROR_URL in urls
+
+    monkeypatch.setattr(aircraft_focus, "_MIN_AIRCRAFT_PART_MODEL_BYTES", 32)
+    payload = b"ONNX" * 32
+    seen_urls: list[str] = []
+
+    class _FakeResp:
+        def __init__(self, data: bytes) -> None:
+            self._data = data
+            self._offset = 0
+            self.headers = {"Content-Length": str(len(data))}
+
+        def read(self, size: int = -1) -> bytes:
+            if self._offset >= len(self._data):
+                return b""
+            chunk = self._data[self._offset : self._offset + (size if size > 0 else len(self._data))]
+            self._offset += len(chunk)
+            return chunk
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    def _fake_urlopen(url: str, timeout: float = 20.0):
+        seen_urls.append(url)
+        if len(seen_urls) == 1:
+            raise urllib.error.URLError("primary down")
+        return _FakeResp(payload)
+
+    monkeypatch.setattr(aircraft_focus.urllib.request, "urlopen", _fake_urlopen)
+
+    # Seed singleton and mark it as already load-attempted to confirm reset_load_state fires
+    det = aircraft_focus.get_aircraft_part_detector()
+    det._load_attempted = True
+    target = download_aircraft_part_model()
+    assert target.is_file()
+    assert target.read_bytes() == payload
+    assert not target.with_suffix(".onnx.tmp").exists()
+    assert len(seen_urls) == 2
+    assert det._load_attempted is False
+
+    # Cancellation cleans up temporary file cleanly
+    cancel = threading.Event()
+    cancel.set()
+    with pytest.raises(RuntimeError, match="cancelled"):
+        download_aircraft_part_model(dest_path=tmp_path / "cancel.onnx", cancel_event=cancel)
+    assert not (tmp_path / "cancel.onnx.tmp").exists()
+    assert not (tmp_path / "cancel.onnx").exists()
+
+    # End-to-end cascade: Plan B hit returns aircraft_part_onnx; Plan B miss falls back to Plan A
+    img = _make_sky(640, 400)
+    box = _draw_side_left_airliner(img, with_livery=True)
+
+    # Verify AircraftPartDetector dynamic input binding + DirectML lock + refine_focus_in_box
+    class _FakeInput:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+    class _FakeSession:
+        def __init__(self) -> None:
+            self.last_feed: dict[str, np.ndarray] = {}
+
+        def get_inputs(self):
+            return [_FakeInput("images"), _FakeInput("txt_feats")]
+
+        def run(self, _outputs, feed):
+            self.last_feed = feed
+            # Output a single strong cockpit detection inside letterboxed ROI
+            out = np.full((1, 10, 1), -5.0, dtype=np.float32)
+            out[0, :4, 0] = [140.0, 320.0, 120.0, 90.0]
+            out[0, 4 + 0, 0] = 2.4
+            return [out]
+
+    fake_sess = _FakeSession()
+    fake_det = AircraftPartDetector(model_path=target)
+    monkeypatch.setattr(
+        aircraft_focus,
+        "create_ort_session",
+        lambda *_a, **_kw: (fake_sess, "DmlExecutionProvider"),
+    )
+    monkeypatch.setattr(aircraft_focus, "get_aircraft_part_detector", lambda: fake_det)
+
+    onnx_res = detect_aircraft_focus(img, box)
+    assert onnx_res is not None
+    assert onnx_res.source == "aircraft_part_onnx"
+    assert onnx_res.label == "飞机座舱"
+    assert set(fake_sess.last_feed.keys()) == {"images", "txt_feats"}
+    assert fake_sess.last_feed["images"].shape == (1, 3, 640, 640)
+    assert fake_sess.last_feed["txt_feats"].shape == (1, 6, 512)
+
+    # When Plan B returns None (missing model or no detections), fall back seamlessly to Plan A
+    class _NoneDetector:
+        def detect_focus(self, _rgb, _box):
+            return None
+
+    monkeypatch.setattr(aircraft_focus, "get_aircraft_part_detector", lambda: _NoneDetector())
+    fallback_res = detect_aircraft_focus(img, box)
+    assert fallback_res is not None
+    assert fallback_res.source == "aircraft_heuristic"
+    assert fallback_res.label in {"飞机机头", "飞机座舱", "机身文字"}
+
+    # Restore clean default singleton reference for other tests
+    aircraft_focus._DEFAULT_AIRCRAFT_DETECTOR = None

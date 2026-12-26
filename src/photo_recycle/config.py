@@ -236,6 +236,33 @@ def get_saliency_model_urls() -> list[str]:
     return ordered
 
 
+AIRCRAFT_PART_MODEL_FILENAME: str = "yolov8s-worldv2.onnx"
+AIRCRAFT_PART_MODEL_URL: str = (
+    "https://huggingface.co/Instemic/yolo-world-onnx/resolve/main/yolov8s-worldv2.onnx"
+)
+AIRCRAFT_PART_MODEL_MIRROR_URL: str = (
+    "https://hf-mirror.com/Instemic/yolo-world-onnx/resolve/main/yolov8s-worldv2.onnx"
+)
+
+
+def get_aircraft_part_model_urls() -> list[str]:
+    """Return ordered, deduplicated candidate URLs for yolov8s-worldv2.onnx."""
+    urls: list[str] = []
+    endpoint = os.environ.get("PHOTO_RECYCLE_HF_ENDPOINT", "").strip()
+    if endpoint:
+        urls.append(
+            f"{endpoint.rstrip('/')}/Instemic/yolo-world-onnx/resolve/main/yolov8s-worldv2.onnx"
+        )
+    urls.extend([AIRCRAFT_PART_MODEL_URL, AIRCRAFT_PART_MODEL_MIRROR_URL])
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for candidate in urls:
+        if candidate and candidate not in seen:
+            seen.add(candidate)
+            ordered.append(candidate)
+    return ordered
+
+
 def get_app_dir() -> Path:
     """Return application installation/project root directory."""
     if getattr(sys, "frozen", False):

@@ -1,6 +1,6 @@
 # PhotoRecycle Sprint 任务看板（Sprint Board）
 
-> **当前阶段**：`v0.3.0` 已收官；**Sprint 5（v0.3.1 航空摄影飞机焦点深度优化）** 串行推进中：`US-27`（`PO Acceptance`）──▶ `US-28`（`Spec Ready`）──▶ `US-29`
+> **当前阶段**：`v0.3.0` 已收官；**Sprint 5（v0.3.1 航空摄影飞机焦点深度优化）** 串行推进中：`US-27`（`PO Acceptance` `6722811`）──▶ `US-28`（`PO Acceptance`）──▶ `US-29`（`Spec Ready`）
 > **参考规划文档**：[V0_3_0_PLAN.md](../docs/V0_3_0_PLAN.md)（v0.3.0 总规划）、[WINDOWS_ADAPTATION_PLAN.md](../docs/WINDOWS_ADAPTATION_PLAN.md)（M0–M4 已完成）、[PRODUCT_ROADMAP.md](../docs/PRODUCT_ROADMAP.md)  
 > **流程规范真相源**：[rules.md](rules.md)
 
@@ -142,7 +142,7 @@ US-23 (锐度排序 + Top-3 + 2×局部复检) ──▶ US-24 (U²-Net-P 深度
 | Story ID | 标题 | 优先级 | 负责角色 | 状态 | 返工次数 | Spec | Review | 备注 |
 | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
 | `US-27` | 方案 A — 飞机轮廓掩码与航空几何姿态部位焦点引擎（零新模型） | P0 | PO (auto-committed) | `PO Acceptance` | 0 | [US-27.md](specs/US-27.md) | [REV-27.md](reviews/REV-27.md) | v0.3.1 Step 1；4 文件；第 1 轮 QA `PASS`（`24 passed`，0 Blocker/0 Major），已本地 `auto-committed` 待 Gate 4 |
-| `US-28` | 方案 B 核心 — `YOLO-World-s` 航空部件 ONNX 推理器与 6KB 固化 CLIP 提示词向量 | P1 | Tech Lead → Developer | `Spec Ready` | 0 | [US-28.md](specs/US-28.md) | - | v0.3.1 Step 2；5 文件；依赖 `US-27`；48.8MB 按需下载 + 6KB 真实 CLIP 向量 + 方案 B→A 无缝回退 |
+| `US-28` | 方案 B 核心 — `YOLO-World-s` 航空部件 ONNX 推理器与 6KB 固化 CLIP 提示词向量 | P1 | PO (auto-committed) | `PO Acceptance` | 0 | [US-28.md](specs/US-28.md) | [REV-28.md](reviews/REV-28.md) | v0.3.1 Step 2；5 文件；第 1 轮 QA `PASS`（`34 passed`，6KB 真实 CLIP 向量已核验，0 Blocker/0 Major），已本地 `auto-committed` 待 Gate 4 |
 | `US-29` | 飞机部位模型 UI 一键下载入口与 `v0.3.1` 版本收官 | P1 | Tech Lead → Developer | `Spec Ready` | 0 | [US-29.md](specs/US-29.md) | - | v0.3.1 Step 3；6 小文件；依赖 `US-28`；`model_row` 下载按钮 + `0.3.1` 版本与 CHANGELOG 收官 |
 
 ### Sprint 5（v0.3.1）严格串行执行依赖链

@@ -1,16 +1,40 @@
-"""Aircraft contour masking, geometric pose estimation, and part-level focus engine (US-27)."""
+"""Aircraft contour masking, geometric pose estimation, and part-level focus engine (US-27/US-28)."""
 
 from __future__ import annotations
 
+import contextlib
 import math
+import os
+import threading
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
 
 import cv2
 import numpy as np
 
+from photo_recycle.config import (
+    AIRCRAFT_PART_MODEL_FILENAME,
+    get_aircraft_part_model_urls,
+    get_models_dir,
+)
+from photo_recycle.core.ai.ort_provider import create_ort_session
 from photo_recycle.core.ai.saliency import get_saliency_detector
+from photo_recycle.core.win_fs import atomic_replace_safe, to_fs_path, unlink_safe
+from photo_recycle.core.yolo_detector import _letterbox, compute_box_sharpness
 from photo_recycle.models.types import FocusResult
 
 AIRPLANE_CLASS_ID: int = 4
+
+AIRCRAFT_PART_PROMPTS: tuple[tuple[str, str, float], ...] = (
+    ("airplane cockpit", "飞机座舱", 1.35),
+    ("airplane cockpit windows", "机头舷窗", 1.30),
+    ("airplane nose", "飞机机头", 1.25),
+    ("airline logo text on airplane fuselage", "机身文字", 1.18),
+    ("jet engine exhaust nozzle", "飞机尾喷口", 1.12),
+    ("airplane vertical tail fin", "飞机垂尾", 1.02),
+)
 
 AIRCRAFT_PART_LABELS: frozenset[str] = frozenset(
     {
@@ -22,6 +46,24 @@ AIRCRAFT_PART_LABELS: frozenset[str] = frozenset(
         "飞机垂尾",
     }
 )
+
+_DEFAULT_PROMPT_EMBEDDINGS_PATH: Path = (
+    Path(__file__).resolve().parent / "ai" / "aircraft_prompts_clip_vitb32.npz"
+)
+_WORLD_INPUT_SIZE: int = 640
+_DOWNLOAD_CHUNK_SIZE: int = 64 * 1024
+_MIN_AIRCRAFT_PART_MODEL_BYTES: int = 25_000_000
+
+
+@dataclass(slots=True)
+class AircraftPartDetection:
+    """Single detected aircraft part in normalized coordinates [0, 1] relative to the aircraft ROI."""
+
+    part_index: int
+    label: str
+    confidence: float
+    box: tuple[float, float, float, float]
+    priority_weight: float
 
 _MIN_ROI_DIM: int = 48
 _MASK_MIN_AREA_RATIO: float = 0.03
@@ -799,6 +841,459 @@ def detect_aircraft_focus_heuristic(
     )
 
 
+def _remove_file(path: Path) -> None:
+    with contextlib.suppress(FileNotFoundError, OSError):
+        unlink_safe(path)
+
+
+def load_aircraft_prompt_embeddings(path: Path | None = None) -> np.ndarray:
+    """Load the bundled 6KB CLIP ViT-B/32 .npz and return L2-normalized float32 shape (1, 6, 512)."""
+    target = path if path is not None else _DEFAULT_PROMPT_EMBEDDINGS_PATH
+    with np.load(to_fs_path(target), allow_pickle=False) as data:
+        if "embeddings" not in data:
+            raise ValueError(f"Missing 'embeddings' key in prompt embeddings file: {target}")
+        emb = np.asarray(data["embeddings"], dtype=np.float32)
+
+    expected_rows = len(AIRCRAFT_PART_PROMPTS)
+    if emb.ndim != 2 or emb.shape != (expected_rows, 512):
+        raise ValueError(
+            f"Expected prompt embeddings shape ({expected_rows}, 512), got {emb.shape}"
+        )
+    if not np.all(np.isfinite(emb)):
+        raise ValueError("Prompt embeddings contain non-finite values")
+
+    norms = np.linalg.norm(emb, axis=-1, keepdims=True)
+    if np.any(norms <= 1e-8):
+        raise ValueError("Prompt embeddings contain a zero vector")
+    emb = emb / norms
+    return np.ascontiguousarray(emb[np.newaxis, ...], dtype=np.float32)
+
+
+def decode_aircraft_world_output(
+    output: np.ndarray,
+    orig_w: int,
+    orig_h: int,
+    scale: float,
+    pad_x: int,
+    pad_y: int,
+    *,
+    conf_thresh: float = 0.18,
+    iou_thresh: float = 0.45,
+) -> list[AircraftPartDetection]:
+    """
+    Decode Instemic/yolo-world-onnx output0: float32[1, 4 + num_classes, num_anchors].
+    - Applies numerically stable sigmoid if class scores contain raw logits (< 0 or > 1).
+    - Performs xywh -> xyxy un-letterbox mapping and cv2.dnn.NMSBoxes filtering.
+    """
+    preds = np.asarray(output, dtype=np.float32)
+    if preds.ndim == 3:
+        preds = preds[0]
+    if preds.ndim != 2 or preds.shape[0] == 0 or preds.shape[1] == 0:
+        return []
+
+    num_prompts = len(AIRCRAFT_PART_PROMPTS)
+    feature_dim = 4 + num_prompts
+    if preds.shape[0] == feature_dim and preds.shape[1] != feature_dim:
+        preds = preds.T
+    elif preds.shape[1] != feature_dim and preds.shape[0] <= 128 and preds.shape[1] > preds.shape[0]:
+        preds = preds.T
+    if preds.shape[1] < 5:
+        return []
+
+    class_scores = preds[:, 4 : 4 + num_prompts]
+    if class_scores.size == 0:
+        return []
+
+    if not np.all(np.isfinite(class_scores)):
+        class_scores = np.nan_to_num(class_scores, nan=-40.0, posinf=40.0, neginf=-40.0)
+    if float(class_scores.min()) < 0.0 or float(class_scores.max()) > 1.0:
+        clipped = np.clip(class_scores, -40.0, 40.0)
+        class_scores = 1.0 / (1.0 + np.exp(-clipped))
+
+    part_ids = np.argmax(class_scores, axis=1)
+    confs = class_scores[np.arange(len(class_scores)), part_ids]
+    keep_mask = confs >= conf_thresh
+    if not np.any(keep_mask):
+        return []
+
+    boxes_xywh = preds[keep_mask, :4]
+    kept_ids = part_ids[keep_mask]
+    kept_confs = confs[keep_mask]
+
+    inv_scale = 1.0 / max(1e-6, float(scale))
+    ow = float(max(1, orig_w))
+    oh = float(max(1, orig_h))
+
+    nms_boxes: list[list[float]] = []
+    nms_scores: list[float] = []
+    raw_items: list[tuple[int, float, tuple[float, float, float, float]]] = []
+
+    for i in range(len(kept_confs)):
+        cx, cy, bw, bh = boxes_xywh[i]
+        x0_px = ((float(cx) - float(bw) * 0.5) - pad_x) * inv_scale
+        y0_px = ((float(cy) - float(bh) * 0.5) - pad_y) * inv_scale
+        w_px = float(bw) * inv_scale
+        h_px = float(bh) * inv_scale
+
+        x0 = max(0.0, min(1.0, x0_px / ow))
+        y0 = max(0.0, min(1.0, y0_px / oh))
+        x1 = max(x0, min(1.0, (x0_px + w_px) / ow))
+        y1 = max(y0, min(1.0, (y0_px + h_px) / oh))
+        if (x1 - x0) <= 0.005 or (y1 - y0) <= 0.005:
+            continue
+
+        pid = int(kept_ids[i])
+        conf = float(kept_confs[i])
+        nms_boxes.append([x0_px, y0_px, max(1.0, w_px), max(1.0, h_px)])
+        nms_scores.append(conf)
+        raw_items.append((pid, conf, (round(x0, 4), round(y0, 4), round(x1, 4), round(y1, 4))))
+
+    if not nms_boxes:
+        return []
+
+    indices = cv2.dnn.NMSBoxes(nms_boxes, nms_scores, conf_thresh, iou_thresh)
+    if len(indices) == 0:
+        return []
+
+    results: list[AircraftPartDetection] = []
+    for idx in np.asarray(indices).flatten():
+        pid, conf, norm_box = raw_items[int(idx)]
+        _prompt, label, weight = AIRCRAFT_PART_PROMPTS[pid]
+        results.append(
+            AircraftPartDetection(
+                part_index=pid,
+                label=label,
+                confidence=round(conf, 4),
+                box=norm_box,
+                priority_weight=weight,
+            )
+        )
+    return results
+
+
+def select_primary_aircraft_part(
+    parts: list[AircraftPartDetection],
+    rgb_roi: np.ndarray | None = None,
+) -> AircraftPartDetection | None:
+    """
+    Rank detected aircraft parts by:
+        conf * priority_weight * (0.55 + 0.45 * sharpness_norm) * area_factor
+    Side/front views naturally favor sharp cockpits/windows/nose/livery;
+    rear views without visible cockpits naturally select exhaust nozzles or tail fins.
+    """
+    if not parts:
+        return None
+
+    best_part: AircraftPartDetection | None = None
+    best_score = -1.0
+    for part in parts:
+        bw = max(0.0, float(part.box[2]) - float(part.box[0]))
+        bh = max(0.0, float(part.box[3]) - float(part.box[1]))
+        area = bw * bh
+        if area <= 0.0:
+            continue
+        area_factor = min(1.0, max(0.45, math.sqrt(area / 0.02)))
+        if rgb_roi is not None:
+            sharpness_norm = compute_box_sharpness(rgb_roi, part.box)
+        else:
+            sharpness_norm = 1.0
+        score = (
+            float(part.confidence)
+            * float(part.priority_weight)
+            * (0.55 + 0.45 * sharpness_norm)
+            * area_factor
+        )
+        if score > best_score:
+            best_score = score
+            best_part = part
+    return best_part
+
+
+class AircraftPartDetector:
+    """Thread-safe lazy YOLOv8s-Worldv2 ONNX aircraft part detector."""
+
+    def __init__(
+        self,
+        model_path: Path | None = None,
+        *,
+        embeddings_path: Path | None = None,
+    ) -> None:
+        self._explicit_path = model_path
+        self._embeddings_path = embeddings_path
+        self._lock = threading.Lock()
+        self._infer_lock = threading.Lock()
+        self._session = None
+        self._active_provider: str = ""
+        self._input_names: list[str] = []
+        self._txt_feats: np.ndarray | None = None
+        self._load_attempted = False
+
+    def _resolve_path(self) -> Path:
+        return (
+            self._explicit_path
+            if self._explicit_path is not None
+            else (get_models_dir() / AIRCRAFT_PART_MODEL_FILENAME)
+        )
+
+    def is_available(self) -> bool:
+        """Lightweight existence check without creating an ORT session."""
+        try:
+            return os.path.isfile(to_fs_path(self._resolve_path()))
+        except OSError:
+            return False
+
+    def _ensure_loaded(self) -> bool:
+        if self._session is not None and self._txt_feats is not None:
+            return True
+        if self._load_attempted:
+            return False
+        with self._lock:
+            if self._session is not None and self._txt_feats is not None:
+                return True
+            if self._load_attempted:
+                return False
+            self._load_attempted = True
+            model_path = self._resolve_path()
+            if not os.path.isfile(to_fs_path(model_path)):
+                return False
+            try:
+                txt_feats = load_aircraft_prompt_embeddings(self._embeddings_path)
+                sess, provider = create_ort_session(model_path, intra_threads=2, inter_threads=1)
+                self._input_names = [inp.name for inp in sess.get_inputs()]
+                self._txt_feats = txt_feats
+                self._session = sess
+                self._active_provider = provider
+                return True
+            except Exception:  # noqa: BLE001 - fall back to heuristic Plan A on any load error
+                self._session = None
+                self._txt_feats = None
+                self._input_names = []
+                self._active_provider = ""
+                return False
+
+    def reset_load_state(self) -> None:
+        with self._lock:
+            self._session = None
+            self._txt_feats = None
+            self._input_names = []
+            self._active_provider = ""
+            self._load_attempted = False
+
+    def detect_focus(
+        self,
+        rgb: np.ndarray,
+        box: tuple[float, float, float, float],
+    ) -> FocusResult | None:
+        """
+        Detect aircraft parts inside the expanded YOLO airplane box and refine focus:
+        1. Expand box by 8% and letterbox ROI to 640x640 RGB [0, 1] NCHW;
+        2. Run ONNX inference binding 'images' / 'txt_feats' dynamically (DirectML lock);
+        3. Decode -> select primary part -> refine_focus_in_box inside winning part box.
+        """
+        full_rgb = _to_rgb_u8(rgb)
+        if full_rgb is None:
+            return None
+        img_h, img_w = full_rgb.shape[:2]
+        if img_h < _MIN_ROI_DIM or img_w < _MIN_ROI_DIM:
+            return None
+
+        x0_n, y0_n, x1_n, y1_n = (max(0.0, min(1.0, float(v))) for v in box)
+        if x1_n <= x0_n or y1_n <= y0_n:
+            return None
+        bx0 = int(round(x0_n * img_w))
+        bx1 = int(round(x1_n * img_w))
+        by0 = int(round(y0_n * img_h))
+        by1 = int(round(y1_n * img_h))
+        bw = bx1 - bx0
+        bh = by1 - by0
+        if bw < _MIN_ROI_DIM or bh < _MIN_ROI_DIM:
+            return None
+
+        pad_x_roi = int(round(0.08 * bw))
+        pad_y_roi = int(round(0.08 * bh))
+        rx0 = max(0, bx0 - pad_x_roi)
+        ry0 = max(0, by0 - pad_y_roi)
+        rx1 = min(img_w, bx1 + pad_x_roi)
+        ry1 = min(img_h, by1 + pad_y_roi)
+        rw = rx1 - rx0
+        rh = ry1 - ry0
+        if rw < _MIN_ROI_DIM or rh < _MIN_ROI_DIM:
+            return None
+
+        if not self._ensure_loaded() or self._session is None or self._txt_feats is None:
+            return None
+        if not self._input_names:
+            return None
+
+        rgb_roi = full_rgb[ry0:ry1, rx0:rx1]
+        canvas, scale, lb_pad_x, lb_pad_y = _letterbox(rgb_roi, _WORLD_INPUT_SIZE, _WORLD_INPUT_SIZE)
+        blob = np.transpose(canvas.astype(np.float32) * (1.0 / 255.0), (2, 0, 1))[np.newaxis, ...]
+        blob = np.ascontiguousarray(blob, dtype=np.float32)
+
+        img_name = "images" if "images" in self._input_names else self._input_names[0]
+        txt_name: str | None = None
+        if "txt_feats" in self._input_names:
+            txt_name = "txt_feats"
+        elif len(self._input_names) >= 2:
+            txt_name = self._input_names[1]
+        feed: dict[str, np.ndarray] = {img_name: blob}
+        if txt_name is not None and txt_name != img_name:
+            feed[txt_name] = self._txt_feats
+
+        try:
+            if self._active_provider == "DmlExecutionProvider":
+                with self._infer_lock:
+                    outputs = self._session.run(None, feed)
+            else:
+                outputs = self._session.run(None, feed)
+        except Exception:  # noqa: BLE001 - fall back to heuristic Plan A
+            return None
+        if not outputs:
+            return None
+
+        parts = decode_aircraft_world_output(
+            outputs[0],
+            orig_w=rw,
+            orig_h=rh,
+            scale=scale,
+            pad_x=lb_pad_x,
+            pad_y=lb_pad_y,
+        )
+        part = select_primary_aircraft_part(parts, rgb_roi)
+        if part is None:
+            return None
+
+        px0 = (rx0 + part.box[0] * rw) / float(img_w)
+        py0 = (ry0 + part.box[1] * rh) / float(img_h)
+        px1 = (rx0 + part.box[2] * rw) / float(img_w)
+        py1 = (ry0 + part.box[3] * rh) / float(img_h)
+        part_full_box = (
+            round(max(0.0, min(1.0, px0)), 4),
+            round(max(0.0, min(1.0, py0)), 4),
+            round(max(0.0, min(1.0, px1)), 4),
+            round(max(0.0, min(1.0, py1)), 4),
+        )
+
+        # Lazy import avoids circular dependency with focus_detector.py
+        from photo_recycle.core.focus_detector import refine_focus_in_box
+
+        fx, fy = refine_focus_in_box(full_rgb, part_full_box)
+        return FocusResult(
+            x=round(float(fx), 4),
+            y=round(float(fy), 4),
+            label=part.label,
+            source="aircraft_part_onnx",
+            confidence=round(float(part.confidence), 3),
+            box=part_full_box,
+        )
+
+
+_DEFAULT_AIRCRAFT_DETECTOR: AircraftPartDetector | None = None
+_DEFAULT_AIRCRAFT_LOCK = threading.Lock()
+
+
+def get_aircraft_part_detector() -> AircraftPartDetector:
+    """Return the process-wide lazy YOLOv8s-Worldv2 aircraft part detector singleton."""
+    global _DEFAULT_AIRCRAFT_DETECTOR
+    if _DEFAULT_AIRCRAFT_DETECTOR is None:
+        with _DEFAULT_AIRCRAFT_LOCK:
+            if _DEFAULT_AIRCRAFT_DETECTOR is None:
+                _DEFAULT_AIRCRAFT_DETECTOR = AircraftPartDetector()
+    return _DEFAULT_AIRCRAFT_DETECTOR
+
+
+def _download_aircraft_to_tmp(
+    source_url: str,
+    tmp: Path,
+    *,
+    timeout: float,
+    progress_cb: Callable[[int, int], None] | None,
+    cancel_event: threading.Event | None,
+) -> None:
+    with urllib.request.urlopen(source_url, timeout=timeout) as response:
+        raw_total = (
+            response.headers.get("Content-Length") if getattr(response, "headers", None) else None
+        )
+        try:
+            total = int(raw_total) if raw_total is not None else 0
+        except (TypeError, ValueError):
+            total = 0
+        downloaded = 0
+        with tmp.open("wb") as handle:
+            while True:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise RuntimeError("Aircraft part model download cancelled")
+                chunk = response.read(_DOWNLOAD_CHUNK_SIZE)
+                if not chunk:
+                    break
+                handle.write(chunk)
+                downloaded += len(chunk)
+                if progress_cb is not None:
+                    progress_cb(downloaded, total)
+    if cancel_event is not None and cancel_event.is_set():
+        raise RuntimeError("Aircraft part model download cancelled")
+
+
+def download_aircraft_part_model(
+    dest_path: Path | None = None,
+    url: str | None = None,
+    *,
+    timeout: float = 20.0,
+    progress_cb: Callable[[int, int], None] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> Path:
+    """Download yolov8s-worldv2.onnx atomically with mirror fallback, size check, and singleton reset."""
+    target = (
+        dest_path if dest_path is not None else (get_models_dir() / AIRCRAFT_PART_MODEL_FILENAME)
+    )
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(".onnx.tmp")
+
+    candidates = [url] if url else get_aircraft_part_model_urls()
+    last_error: Exception | None = None
+    try:
+        for candidate in candidates:
+            _remove_file(tmp)
+            try:
+                _download_aircraft_to_tmp(
+                    candidate,
+                    tmp,
+                    timeout=timeout,
+                    progress_cb=progress_cb,
+                    cancel_event=cancel_event,
+                )
+                if not tmp.exists() or tmp.stat().st_size < _MIN_AIRCRAFT_PART_MODEL_BYTES:
+                    raise RuntimeError(f"Downloaded aircraft part model looks invalid: {tmp}")
+            except RuntimeError as exc:
+                _remove_file(tmp)
+                if str(exc) == "Aircraft part model download cancelled":
+                    raise
+                last_error = exc
+                continue
+            except Exception as exc:  # noqa: BLE001 - retry the next mirror URL
+                _remove_file(tmp)
+                last_error = exc
+                continue
+
+            atomic_replace_safe(tmp, target)
+            default_path = get_models_dir() / AIRCRAFT_PART_MODEL_FILENAME
+            try:
+                is_default_target = target.resolve() == default_path.resolve()
+            except OSError:
+                is_default_target = False
+            if is_default_target and _DEFAULT_AIRCRAFT_DETECTOR is not None:
+                _DEFAULT_AIRCRAFT_DETECTOR.reset_load_state()
+            return target
+
+        if last_error is not None:
+            raise RuntimeError(
+                f"Failed to download aircraft part model: {last_error}"
+            ) from last_error
+        raise RuntimeError("Failed to download aircraft part model: no candidate URLs available")
+    finally:
+        _remove_file(tmp)
+
+
 def detect_aircraft_focus(
     rgb: np.ndarray,
     box: tuple[float, float, float, float],
@@ -806,7 +1301,14 @@ def detect_aircraft_focus(
     saliency_mask: np.ndarray | None = None,
 ) -> FocusResult | None:
     """
-    Unified aircraft focus entry point.
-    US-27 delegates to detect_aircraft_focus_heuristic; US-28 will prepend ONNX part routing here.
+    Unified aircraft focus entry point (Plan B -> Plan A cascade).
+    Tries YOLOv8s-Worldv2 ONNX part detection first when installed, then
+    seamlessly falls back to detect_aircraft_focus_heuristic.
     """
+    try:
+        onnx_result = get_aircraft_part_detector().detect_focus(rgb, box)
+        if onnx_result is not None:
+            return onnx_result
+    except Exception:  # noqa: BLE001 - always fall back to heuristic Plan A
+        pass
     return detect_aircraft_focus_heuristic(rgb, box, saliency_mask=saliency_mask)
