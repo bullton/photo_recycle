@@ -107,6 +107,20 @@ class PhotoGridView(QListView):
 
         event.accept()
 
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
+        if event.button() != Qt.MouseButton.LeftButton:
+            super().mouseDoubleClickEvent(event)
+            return
+
+        idx = self.indexAt(event.position().toPoint())
+        if idx.isValid():
+            self.select_single_row(idx.row())
+            self.doubleClicked.emit(idx)
+            event.accept()
+            return
+
+        event.accept()
+
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         if event.buttons() & Qt.MouseButton.LeftButton:
             # Rubber-band (box) selection is intentionally disabled: even with the

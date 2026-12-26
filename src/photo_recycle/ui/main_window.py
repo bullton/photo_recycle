@@ -49,6 +49,7 @@ from photo_recycle.ui.compare_dialog import PhotoCompareDialog
 from photo_recycle.ui.delete_dialog import DeleteConfirmDialog, QuarantineManagerDialog
 from photo_recycle.ui.filter_bar import FilterBar
 from photo_recycle.ui.folder_tree import FolderTreePanel
+from photo_recycle.ui.inspect_dialog import LayoutMode, PhotoInspectDialog
 from photo_recycle.ui.inspector_panel import InspectorPanel
 from photo_recycle.ui.photo_delegate import PhotoCardDelegate
 from photo_recycle.ui.photo_grid import PhotoGridView
@@ -218,6 +219,9 @@ class MainWindow(QMainWindow):
         self._model_cancel_event: threading.Event | None = None
         self._model_mode: str = "yolo"
         self._compare_dialog: PhotoCompareDialog | None = None
+        self._inspect_dialog: PhotoInspectDialog | None = None
+        self._inspect_layout_mode: LayoutMode = "focus_dominant"
+        self._inspect_layout_sizes: dict[str, dict[str, list[int]]] = {}
         self._last_counts: dict[str, int] = {}
         self._portable_dirty_roots: dict[int, Path] = {}
         self._portable_export_lock = threading.Lock()
@@ -292,7 +296,7 @@ class MainWindow(QMainWindow):
         self.grid_view.setItemDelegate(PhotoCardDelegate(self.grid_view))
         self.grid_view.selectionModel().currentChanged.connect(self._on_current_changed)
         self.grid_view.selectionModel().selectionChanged.connect(self._on_selection_changed)
-        self.grid_view.doubleClicked.connect(lambda _: self.inspector.toggle_100_percent_zoom())
+        self.grid_view.doubleClicked.connect(lambda idx: self.open_photo_inspect(idx.row()))
         self.grid_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.grid_view.customContextMenuRequested.connect(self._on_grid_context_menu)
 
@@ -524,6 +528,8 @@ class MainWindow(QMainWindow):
         self._update_status_summary(counts, len(records))
         if self._compare_dialog is not None:
             self._compare_dialog.refresh_statuses_from_db()
+        if self._inspect_dialog is not None:
+            self._inspect_dialog.refresh_statuses_from_db()
 
     def _update_status_summary(self, counts: dict[str, int], visible_count: int) -> None:
         reject_cnt = counts.get("reject", 0)
@@ -1180,6 +1186,8 @@ class MainWindow(QMainWindow):
         self.model.update_record_status(ids, status)
         if self._compare_dialog is not None:
             self._compare_dialog.refresh_statuses_from_db()
+        if self._inspect_dialog is not None:
+            self._inspect_dialog.refresh_statuses_from_db()
         self._schedule_portable_sync()
 
         criteria = self._build_scoped_criteria()
@@ -1211,6 +1219,8 @@ class MainWindow(QMainWindow):
         self.model.update_record_status(ids, status)
         if self._compare_dialog is not None:
             self._compare_dialog.refresh_statuses_from_db()
+        if self._inspect_dialog is not None:
+            self._inspect_dialog.refresh_statuses_from_db()
         self._schedule_portable_sync()
         criteria = self._build_scoped_criteria()
         dir_scope = criteria.dir_paths if criteria.dir_paths else criteria.dir_path
@@ -1307,6 +1317,11 @@ class MainWindow(QMainWindow):
         if self._compare_dialog is not None:
             self._compare_dialog.close()
             self._compare_dialog = None
+        if self._inspect_dialog is not None:
+            self._inspect_layout_sizes = self._inspect_dialog.get_saved_layout_sizes()
+            self._inspect_layout_mode = self._inspect_dialog.layout_mode
+            self._inspect_dialog.close()
+            self._inspect_dialog = None
         dlg = PhotoCompareDialog(
             self.db,
             self.thumb_cache,
@@ -1331,6 +1346,11 @@ class MainWindow(QMainWindow):
         if self._compare_dialog is not None:
             self._compare_dialog.close()
             self._compare_dialog = None
+        if self._inspect_dialog is not None:
+            self._inspect_layout_sizes = self._inspect_dialog.get_saved_layout_sizes()
+            self._inspect_layout_mode = self._inspect_dialog.layout_mode
+            self._inspect_dialog.close()
+            self._inspect_dialog = None
         dlg = PhotoCompareDialog(self.db, self.thumb_cache, records, parent=self)
         dlg.statuses_changed.connect(self._on_compare_statuses_changed)
         dlg.finished.connect(self._on_compare_dialog_closed)
@@ -1343,6 +1363,8 @@ class MainWindow(QMainWindow):
     def _on_compare_statuses_changed(self, photo_ids: list[int], status_val: str) -> None:
         status = ReviewStatus(status_val)
         self.model.update_record_status(photo_ids, status)
+        if self._inspect_dialog is not None:
+            self._inspect_dialog.refresh_statuses_from_db()
         self._schedule_portable_sync()
         criteria = self._build_scoped_criteria()
         dir_scope = criteria.dir_paths if criteria.dir_paths else criteria.dir_path
@@ -1364,6 +1386,97 @@ class MainWindow(QMainWindow):
     def _on_compare_dialog_closed(self) -> None:
         self._compare_dialog = None
 
+    def open_photo_inspect(self, row: int | None = None) -> PhotoInspectDialog | None:
+        """Open or focus standalone PhotoInspectDialog on the given grid row (default current row)."""
+        records = self.model.all_records()
+        if not records:
+            return None
+        if row is not None and 0 <= row < len(records):
+            target_rec = records[row]
+        else:
+            cur_idx = self.grid_view.currentIndex()
+            if cur_idx.isValid() and 0 <= cur_idx.row() < len(records):
+                target_rec = records[cur_idx.row()]
+            else:
+                target_rec = records[0]
+
+        if self._inspect_dialog is not None:
+            if self._inspect_dialog._shutdown_event.is_set():
+                self._inspect_layout_sizes = self._inspect_dialog.get_saved_layout_sizes()
+                self._inspect_layout_mode = self._inspect_dialog.layout_mode
+                self._inspect_dialog = None
+            elif target_rec.id in self._inspect_dialog._by_id:
+                self._inspect_dialog.show_photo_by_id(target_rec.id)
+                self._inspect_dialog.refresh_statuses_from_db()
+                self._inspect_dialog.show()
+                self._inspect_dialog.raise_()
+                self._inspect_dialog.activateWindow()
+                return self._inspect_dialog
+            else:
+                self._inspect_layout_sizes = self._inspect_dialog.get_saved_layout_sizes()
+                self._inspect_layout_mode = self._inspect_dialog.layout_mode
+                self._inspect_dialog.close()
+                self._inspect_dialog = None
+
+        dlg = PhotoInspectDialog(
+            self.db,
+            self.thumb_cache,
+            records,
+            current_photo_id=target_rec.id,
+            layout_mode=self._inspect_layout_mode,
+            saved_layout_sizes=self._inspect_layout_sizes,
+            parent=self,
+        )
+        dlg.mark_status_requested.connect(self._on_inspect_dialog_mark)
+        dlg.focus_detected.connect(self._on_inspector_focus_detected)
+        dlg.photo_navigated.connect(self._on_inspect_dialog_navigated)
+        dlg.layout_mode_changed.connect(self._on_inspect_layout_changed)
+        dlg.finished.connect(self._on_inspect_dialog_closed)
+        self._inspect_dialog = dlg
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+        return dlg
+
+    def _on_inspect_dialog_mark(self, photo_id: int, status_val: str) -> None:
+        status = ReviewStatus(status_val)
+        self.db.set_review_status([photo_id], status)
+        self.model.update_record_status([photo_id], status)
+        if self._compare_dialog is not None:
+            self._compare_dialog.refresh_statuses_from_db()
+        self._schedule_portable_sync()
+        criteria = self._build_scoped_criteria()
+        dir_scope = criteria.dir_paths if criteria.dir_paths else criteria.dir_path
+        counts = self.db.get_category_counts(
+            criteria.root_id,
+            criteria.hide_paired_jpg,
+            dir_path=dir_scope,
+            include_subdirs=criteria.include_subdirs,
+        )
+        self._last_counts = counts
+        self.filter_bar.update_counts(counts)
+        self._update_status_summary(counts, self.model.rowCount())
+        cur = self._current_record()
+        if cur is not None and cur.id == photo_id:
+            pos, total = self._current_position()
+            self.inspector.show_photo(cur, position=pos, total=total)
+
+    def _on_inspect_dialog_navigated(self, photo_id: int) -> None:
+        for row, rec in enumerate(self.model.all_records()):
+            if rec.id == photo_id:
+                self.grid_view.select_single_row(row)
+                break
+
+    def _on_inspect_layout_changed(self, mode: str) -> None:
+        self._inspect_layout_mode = mode  # type: ignore[assignment]
+
+    def _on_inspect_dialog_closed(self) -> None:
+        if self._inspect_dialog is not None:
+            self._inspect_layout_sizes = self._inspect_dialog.get_saved_layout_sizes()
+            self._inspect_layout_mode = self._inspect_dialog.layout_mode
+            self._inspect_dialog.shutdown()
+            self._inspect_dialog = None
+
     def open_burst_compare(self, burst_group_id: int) -> PhotoCompareDialog | None:
         photos = self.db.get_burst_group_photos(burst_group_id)
         if len(photos) < 2:
@@ -1372,6 +1485,11 @@ class MainWindow(QMainWindow):
         if self._compare_dialog is not None:
             self._compare_dialog.close()
             self._compare_dialog = None
+        if self._inspect_dialog is not None:
+            self._inspect_layout_sizes = self._inspect_dialog.get_saved_layout_sizes()
+            self._inspect_layout_mode = self._inspect_dialog.layout_mode
+            self._inspect_dialog.close()
+            self._inspect_dialog = None
         dlg = PhotoCompareDialog(
             self.db,
             self.thumb_cache,
@@ -1398,6 +1516,8 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "无待清理照片", "请先使用 X 键或按钮标记需要删除的照片。")
             return
         self.inspector.cancel_pending_loads()
+        if self._inspect_dialog is not None:
+            self._inspect_dialog.cancel_pending_loads()
         dlg = DeleteConfirmDialog(self.db, rej_ids, self)
         if dlg.exec() == DeleteConfirmDialog.DialogCode.Accepted and dlg.result is not None:
             res = dlg.result
@@ -1441,6 +1561,8 @@ class MainWindow(QMainWindow):
                 return
 
         self.inspector.cancel_pending_loads()
+        if self._inspect_dialog is not None:
+            self._inspect_dialog.cancel_pending_loads()
         dlg = DeleteConfirmDialog(
             self.db,
             non_kept_ids,
@@ -1509,6 +1631,11 @@ class MainWindow(QMainWindow):
         if self._compare_dialog is not None:
             self._compare_dialog.close()
             self._compare_dialog = None
+        if self._inspect_dialog is not None:
+            self._inspect_layout_sizes = self._inspect_dialog.get_saved_layout_sizes()
+            self._inspect_layout_mode = self._inspect_dialog.layout_mode
+            self._inspect_dialog.close()
+            self._inspect_dialog = None
         self.filter_bar.stop_timers()
         self._portable_sync_timer.stop()
         self.model.shutdown()
