@@ -14,7 +14,7 @@ from photo_recycle.core.vision_ai import detect_vision_focus_candidates, is_visi
 from photo_recycle.core.yolo_detector import (
     UPPER_FOCUS_CLASS_IDS,
     get_yolo_detector,
-    select_primary_detection,
+    rank_detections,
 )
 from photo_recycle.models.types import FocusResult, VisionMetrics
 
@@ -357,8 +357,14 @@ def detect_smart_focus(
 
     # Tier 2: YOLO 80-class common objects
     if enable_yolo:
-        det = select_primary_detection(get_yolo_detector().detect(rgb))
-        if det is not None:
+        detector = get_yolo_detector()
+        raw_dets = (
+            detector.detect_with_crop_fallback(rgb)
+            if hasattr(detector, "detect_with_crop_fallback")
+            else detector.detect(rgb)
+        )
+        ranked = rank_detections(raw_dets, rgb)
+        for det in ranked[:3]:
             if det.class_id == _PERSON_CLASS_ID and (
                 is_vision_available() or is_ai_backend_available()
             ):
@@ -385,15 +391,17 @@ def detect_smart_focus(
                 )
                 if animal_eye is not None:
                     return animal_eye
-            upper = det.class_id in UPPER_FOCUS_CLASS_IDS
-            fx, fy = refine_focus_in_box(rgb, det.box, upper_bias=upper)
+        if ranked:
+            primary = ranked[0]
+            upper = primary.class_id in UPPER_FOCUS_CLASS_IDS
+            fx, fy = refine_focus_in_box(rgb, primary.box, upper_bias=upper)
             return FocusResult(
                 x=fx,
                 y=fy,
-                label=det.label,
+                label=primary.label,
                 source="yolo",
-                confidence=det.confidence,
-                box=det.box,
+                confidence=primary.confidence,
+                box=primary.box,
             )
 
     # Tier 3: Apple Vision Pets & Saliency fallback

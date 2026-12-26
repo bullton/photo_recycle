@@ -19,6 +19,7 @@ from photo_recycle.core.yolo_detector import (
     YoloObjectDetector,
     _decode_yolo_output,
     _letterbox,
+    rank_detections,
     select_primary_detection,
 )
 from photo_recycle.models.types import FilterCriteria, FocusResult, VisionMetrics
@@ -329,3 +330,145 @@ def test_face_model_button_and_inspector_100_percent_focus_centering(
     assert abs(win.inspector.loupe_100.focus_norm[0] - 0.33) < 0.08
     assert abs(win.inspector.loupe_100.focus_norm[1] - 0.27) < 0.08
     win.close()
+
+
+def test_rank_detections_prefers_in_focus_subject_over_blurred_foreground() -> None:
+    rgb = make_blurred_rgb(w=800, h=600, seed=11).copy()
+    sharp = make_sharp_rgb(w=800, h=600, seed=22)
+    # Crisp subject on the right half; blurred foreground on the left half
+    rgb[180:420, 460:700] = sharp[180:420, 460:700]
+
+    blurred_det = YoloDetection(
+        class_id=14,
+        label="鸟",
+        confidence=0.80,
+        box=(0.08, 0.15, 0.46, 0.85),
+        priority_weight=1.35,
+    )
+    sharp_det = YoloDetection(
+        class_id=14,
+        label="鸟",
+        confidence=0.72,
+        box=(0.575, 0.30, 0.875, 0.70),
+        priority_weight=1.35,
+    )
+
+    # Without rgb, legacy unweighted formula picks the larger/higher-conf blurred foreground box
+    unweighted = rank_detections([blurred_det, sharp_det], rgb=None)
+    assert unweighted[0] is blurred_det
+    assert select_primary_detection([blurred_det, sharp_det]) is blurred_det
+
+    # With rgb, sharpness weighting promotes the crisp in-focus subject to rank 0
+    weighted = rank_detections([blurred_det, sharp_det], rgb=rgb)
+    assert weighted[0] is sharp_det
+    assert select_primary_detection([blurred_det, sharp_det], rgb=rgb) is sharp_det
+
+
+def test_detect_smart_focus_falls_through_top_k_candidates_for_eye(monkeypatch) -> None:
+    rgb = make_sharp_rgb(w=640, h=480, seed=19)
+    top1 = YoloDetection(
+        class_id=14,
+        label="鸟",
+        confidence=0.92,
+        box=(0.15, 0.15, 0.50, 0.80),
+        priority_weight=1.35,
+    )
+    top2 = YoloDetection(
+        class_id=14,
+        label="鸟",
+        confidence=0.78,
+        box=(0.55, 0.20, 0.85, 0.75),
+        priority_weight=1.35,
+    )
+    attempted_boxes: list[tuple[float, float, float, float]] = []
+
+    class _DummyTwoBirdDetector:
+        def detect(self, _rgb):
+            return [top1, top2]
+
+    class _DummyBirdEyeDetector:
+        def detect_eye(self, _rgb, box):
+            attempted_boxes.append(box)
+            if box == top1.box:
+                return None
+            if box == top2.box:
+                return (0.72, 0.34, 0.91)
+            return None
+
+    monkeypatch.setattr(focus_detector, "get_yolo_detector", lambda: _DummyTwoBirdDetector())
+    monkeypatch.setattr(focus_detector, "get_bird_eye_detector", lambda: _DummyBirdEyeDetector())
+
+    result = focus_detector.detect_smart_focus(
+        rgb,
+        vision_metrics=VisionMetrics(),
+        enable_vision=False,
+        enable_yolo=True,
+    )
+    assert attempted_boxes == [top1.box, top2.box]
+    assert result.source == "bird_eye_onnx"
+    assert result.label == "鸟眼"
+    assert result.box == top2.box
+    assert abs(result.x - 0.72) < 1e-4
+    assert abs(result.y - 0.34) < 1e-4
+    assert abs(result.confidence - 0.91) < 1e-4
+
+
+def test_yolo_detect_with_crop_fallback_recovers_small_subject(monkeypatch) -> None:
+    rgb = make_sharp_rgb(w=1000, h=800, seed=29)
+    detector = YoloObjectDetector()
+    monkeypatch.setattr(detector, "_ensure_loaded", lambda: True)
+
+    # Case A: Full-image detection returns empty -> triggers exactly one crop fallback at conf_thresh=0.20
+    calls: list[tuple[tuple[int, int], float]] = []
+
+    def fake_detect_empty_then_hit(img: np.ndarray, *, conf_thresh: float = 0.28) -> list[YoloDetection]:
+        calls.append((img.shape[:2], conf_thresh))
+        if len(calls) == 1:
+            return []
+        return [
+            YoloDetection(
+                class_id=14,
+                label="鸟",
+                confidence=0.24,
+                box=(0.25, 0.25, 0.75, 0.75),
+                priority_weight=1.35,
+            )
+        ]
+
+    monkeypatch.setattr(detector, "detect", fake_detect_empty_then_hit)
+    recovered = detector.detect_with_crop_fallback(
+        rgb,
+        conf_thresh=0.28,
+        crop_conf_thresh=0.20,
+        focus_hint=(0.5, 0.5),
+    )
+    assert len(calls) == 2
+    assert calls[0] == ((800, 1000), 0.28)
+    assert calls[1][1] == 0.20
+    assert len(recovered) == 1
+    # Crop is 550x440 centered at (500, 400): x in [225, 775], y in [180, 620]
+    # Box (0.25, 0.25, 0.75, 0.75) inside crop -> full [0.3625, 0.3625, 0.6375, 0.6375]
+    expected_box = (0.3625, 0.3625, 0.6375, 0.6375)
+    for got, exp in zip(recovered[0].box, expected_box, strict=True):
+        assert abs(got - exp) < 0.01
+
+    # Case B: Full-image detection succeeds -> crop fallback is NOT triggered (only 1 call)
+    single_calls: list[float] = []
+
+    def fake_detect_immediate_hit(_img: np.ndarray, *, conf_thresh: float = 0.28) -> list[YoloDetection]:
+        single_calls.append(conf_thresh)
+        return [
+            YoloDetection(
+                class_id=14,
+                label="鸟",
+                confidence=0.88,
+                box=(0.3, 0.3, 0.6, 0.6),
+                priority_weight=1.35,
+            )
+        ]
+
+    monkeypatch.setattr(detector, "detect", fake_detect_immediate_hit)
+    immediate = detector.detect_with_crop_fallback(rgb, conf_thresh=0.28, crop_conf_thresh=0.20)
+    assert single_calls == [0.28]
+    assert len(immediate) == 1
+    assert immediate[0].box == (0.3, 0.3, 0.6, 0.6)

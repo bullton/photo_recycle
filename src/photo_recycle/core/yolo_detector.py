@@ -175,10 +175,71 @@ def _decode_yolo_output(
     return results
 
 
-def select_primary_detection(detections: list[YoloDetection]) -> YoloDetection | None:
-    """Rank detections by confidence, subject priority, size, and proximity to frame center."""
-    best: YoloDetection | None = None
-    best_score = -1.0
+def compute_box_sharpness(
+    rgb: np.ndarray,
+    box: tuple[float, float, float, float],
+) -> float:
+    """
+    Compute denoised normalized sharpness score in [0.0, 1.0] inside a normalized box.
+    Crops the ROI (returns 0.0 when width or height < 16px), downscales the longest
+    side to <= 240px, applies 3x3 Gaussian blur, insets 10% on each side to avoid
+    background bleed, and combines Laplacian variance with Tenengrad energy.
+    """
+    if rgb is None or rgb.size == 0 or rgb.ndim not in (2, 3):
+        return 0.0
+    h, w = rgb.shape[:2]
+    if h < 16 or w < 16:
+        return 0.0
+
+    x0_n, y0_n, x1_n, y1_n = box
+    x0 = max(0, min(w - 1, int(round(max(0.0, min(1.0, x0_n)) * w))))
+    y0 = max(0, min(h - 1, int(round(max(0.0, min(1.0, y0_n)) * h))))
+    x1 = max(x0, min(w, int(round(max(0.0, min(1.0, x1_n)) * w))))
+    y1 = max(y0, min(h, int(round(max(0.0, min(1.0, y1_n)) * h))))
+    roi_w = x1 - x0
+    roi_h = y1 - y0
+    if roi_w < 16 or roi_h < 16:
+        return 0.0
+
+    roi = rgb[y0:y1, x0:x1]
+    max_dim = max(roi_h, roi_w)
+    if max_dim > 240:
+        scale = 240.0 / float(max_dim)
+        roi = cv2.resize(
+            roi,
+            (max(16, int(round(roi_w * scale))), max(16, int(round(roi_h * scale)))),
+            interpolation=cv2.INTER_AREA,
+        )
+
+    gray = cv2.cvtColor(roi, cv2.COLOR_RGB2GRAY) if roi.ndim == 3 else roi
+    blurred = cv2.GaussianBlur(gray, (3, 3), 0)
+
+    bh, bw = blurred.shape[:2]
+    ix = int(round(bw * 0.10))
+    iy = int(round(bh * 0.10))
+    if (bw - 2 * ix) >= 4 and (bh - 2 * iy) >= 4:
+        inner = blurred[iy : bh - iy, ix : bw - ix]
+    else:
+        inner = blurred
+
+    lap = float(cv2.Laplacian(inner, cv2.CV_64F).var())
+    gx = cv2.Sobel(inner, cv2.CV_64F, 1, 0, ksize=3)
+    gy = cv2.Sobel(inner, cv2.CV_64F, 0, 1, ksize=3)
+    ten = float(np.mean(gx * gx + gy * gy))
+
+    score = 0.55 * (lap / (lap + 180.0)) + 0.45 * (ten / (ten + 2500.0))
+    return max(0.0, min(1.0, score))
+
+
+def rank_detections(
+    detections: list[YoloDetection],
+    rgb: np.ndarray | None = None,
+) -> list[YoloDetection]:
+    """
+    Filter tiny noise boxes (area < 0.0008) and rank detections descending by composite score.
+    When rgb is provided, multiplies score by a focus-sharpness factor in [0.50, 1.00].
+    """
+    scored: list[tuple[float, YoloDetection]] = []
     for det in detections:
         x0, y0, x1, y1 = det.box
         area = max(0.0, (x1 - x0) * (y1 - y0))
@@ -189,10 +250,20 @@ def select_primary_detection(detections: list[YoloDetection]) -> YoloDetection |
         d2 = (cx - 0.5) ** 2 + (cy - 0.5) ** 2
         center_prior = math.exp(-d2 / 0.28)
         score = det.confidence * det.priority_weight * (0.45 + 0.55 * math.sqrt(area)) * (0.75 + 0.25 * center_prior)
-        if score > best_score:
-            best_score = score
-            best = det
-    return best
+        if rgb is not None:
+            score *= 0.50 + 0.50 * compute_box_sharpness(rgb, det.box)
+        scored.append((score, det))
+    scored.sort(key=lambda item: item[0], reverse=True)
+    return [det for _score, det in scored]
+
+
+def select_primary_detection(
+    detections: list[YoloDetection],
+    rgb: np.ndarray | None = None,
+) -> YoloDetection | None:
+    """Return the top-ranked detection from rank_detections(detections, rgb), or None if empty."""
+    ranked = rank_detections(detections, rgb)
+    return ranked[0] if ranked else None
 
 
 def _remove_tmp(tmp: Path) -> None:
@@ -382,6 +453,62 @@ class YoloObjectDetector:
             pad_y=pad_y,
             conf_thresh=conf_thresh,
         )
+
+    def detect_with_crop_fallback(
+        self,
+        rgb: np.ndarray,
+        *,
+        conf_thresh: float = 0.28,
+        crop_conf_thresh: float = 0.20,
+        focus_hint: tuple[float, float] | None = None,
+    ) -> list[YoloDetection]:
+        """Run full-image detection and fall back to one high-res crop when empty."""
+        dets = self.detect(rgb, conf_thresh=conf_thresh)
+        if dets:
+            return dets
+        if rgb is None or rgb.size == 0 or rgb.ndim != 3:
+            return []
+        h, w = rgb.shape[:2]
+        if min(h, w) < 240 or max(h, w) < 320 or not self._ensure_loaded():
+            return []
+
+        if focus_hint is not None:
+            hx, hy = focus_hint
+        else:
+            from photo_recycle.core.quality import find_focus_center
+
+            hx, hy = find_focus_center(rgb)
+
+        cw = min(w, max(256, int(round(w * 0.55))))
+        ch = min(h, max(256, int(round(h * 0.55))))
+        cx0 = max(0, min(w - cw, int(round(hx * w - cw * 0.5))))
+        cy0 = max(0, min(h - ch, int(round(hy * h - ch * 0.5))))
+        cx1 = cx0 + cw
+        cy1 = cy0 + ch
+
+        crop_dets = self.detect(rgb[cy0:cy1, cx0:cx1], conf_thresh=crop_conf_thresh)
+        if not crop_dets:
+            return []
+
+        mapped: list[YoloDetection] = []
+        for det in crop_dets:
+            bx0, by0, bx1, by1 = det.box
+            fx0 = round(max(0.0, min(1.0, (cx0 + bx0 * cw) / float(w))), 4)
+            fy0 = round(max(0.0, min(1.0, (cy0 + by0 * ch) / float(h))), 4)
+            fx1 = round(max(0.0, min(1.0, (cx0 + bx1 * cw) / float(w))), 4)
+            fy1 = round(max(0.0, min(1.0, (cy0 + by1 * ch) / float(h))), 4)
+            if (fx1 - fx0) * (fy1 - fy0) < 0.0005:
+                continue
+            mapped.append(
+                YoloDetection(
+                    class_id=det.class_id,
+                    label=det.label,
+                    confidence=det.confidence,
+                    box=(fx0, fy0, fx1, fy1),
+                    priority_weight=det.priority_weight,
+                )
+            )
+        return mapped
 
 
 _DEFAULT_DETECTOR: YoloObjectDetector | None = None
