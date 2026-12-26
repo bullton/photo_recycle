@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">PhotoRecycle</h1>
 <p align="center"><strong>AI 眼部对焦看细节，双图锁定挑连拍，联动安全清废片。</strong></p>
-<p align="center"><strong>v0.3.0</strong>　·　<strong>macOS &amp; Windows</strong>　·　Python 3.12 + PySide6　·　本地硬盘 &amp; SMB / NAS 数 TB 图库</p>
+<p align="center"><strong>v0.3.1</strong>　·　<strong>macOS &amp; Windows</strong>　·　Python 3.12 + PySide6　·　本地硬盘 &amp; SMB / NAS 数 TB 图库</p>
 <p align="center">
   <a href="#第一次使用"><strong>快速开始</strong></a>
   　·　<a href="#从一组连拍中挑出清晰的一张">连拍双图选片</a>
@@ -14,6 +14,13 @@
 </p>
 
 ![PhotoRecycle 主界面：左侧懒加载目录树与三态星标、中间虚拟化评分网格、右侧 100% 鸟眼 AI 焦点细节框与直方图](docs/screenshots/main-window.png)
+
+## v0.3.1 更新
+
+- **航空部位智能合焦引擎**　对 YOLO 检出的飞机自动执行前景轮廓掩码与视角估计（侧面左/右、正视、后视），剔除背景杂物后精准锁定机头、座舱、机身文字、尾喷口、垂尾等关键部位；检查器与独立检视窗在 2048px 原图二次精修时可由粗粒度「飞机」自动升级为具体部位标签。
+- **零样本 YOLO-World 航空部位检测**　内置 6KB 固化 CLIP 文本向量，按需下载 `yolov8s-worldv2.onnx`（约 49MB）精准检出座舱、舷窗、机身文字、尾喷口、垂尾等部位并结合局部锐度择优合焦；模型未下载或未检出时无缝回退至轮廓掩码方案。
+- **飞机部位模型一键下载**　设置抽屉新增「下载飞机部位模型 (~49MB)」入口及进度 / 就绪状态反馈，支持下载完成后免重启即时生效、窗口关闭时安全取消回收。
+- **合焦精度修复**　拒绝整机级 YOLO-World 框参与部位判定，启用 U²-Net-P 与尾部提示并隔离前机身区域，避免部位焦点误落。
 
 ## v0.3.0 更新
 
@@ -32,7 +39,7 @@
 ## 核心特性
 
 - **双图锁定与独立检视协同挑片**　单张双击弹出超大 100% 独立检视窗（4 种自由缩放布局），连拍按 <kbd>C</kbd> 进入双图任意侧锁定 PK 对比，全程与主界面实时双向同步标记与星级。
-- **人眼 / 鸟眼 / 动物眼 AI 自动 100% 居中**　右侧双预览区与独立检视窗均带青色焦点框并自动居中 100% 焦点特写（支持 `50%` / `100%` / `200%` 与「回焦点」）。融合 macOS Apple Vision 与跨平台 ONNX（YuNet 人脸人眼、CUB-200 鸟眼、RTMPose AP-10K 动物眼、YOLOv8n 80 类主体）+ 拉普拉斯锐度精定位。
+- **人眼 / 鸟眼 / 动物眼 / 飞机部位 AI 自动 100% 居中**　右侧双预览区与独立检视窗均带青色焦点框并自动居中 100% 焦点特写（支持 `50%` / `100%` / `200%` 与「回焦点」）。融合 macOS Apple Vision 与跨平台 ONNX（YuNet 人脸人眼、CUB-200 鸟眼、RTMPose AP-10K 动物眼、YOLOv8n 80 类主体、YOLO-World 航空部位）+ 拉普拉斯锐度精定位。
 - **跨平台原生体验与 GPU 加速**　Windows 上启用 DWM 原生暗色标题栏、Fusion 深色调色板、96 DPI 像素级防溢出徽章、长路径（`\\?\`）与文件锁退避重试、右键在资源管理器/访达中显示及拖放文件夹打开；ONNX Runtime 自动按 `CUDA → DirectML → CoreML → CPU` 路由加速。
 - **极速 RAW 解码、标准星级写入与跨电脑便携索引**　原生支持 18 种相机 RAW 及 HEIC / AVIF / JPG；星级实时落盘至标准 XMP 旁车或无损 JPEG XMP；纯分析元数据自动同步至照片根目录 `_PhotoRecycle_Data/index.json.gz`，Mac ↔ Windows 换机秒级恢复记录。
 - **SMB / NAS 友好与安全两阶段清理**　自动识别网络共享卷与可移动存储（SD 卡/U 盘禁用系统回收站避免误删），提供同卷隔离区 `_PhotoRecycle_Trash`（瞬间原子移动、随时一键恢复或彻底清空）；删除 RAW 严格联动同名 `.xmp` 与可选 `RAW + JPG` 配对。
@@ -116,7 +123,7 @@ PhotoRecycle 采用 4 级级联焦点识别与多维度画质评分（分块 Top
 | :---: | :--- | :--- | :--- | :--- |
 | **1** | **人像 / 人眼 / 闭眼** | Apple Vision（Neural Engine） | YuNet ONNX（~230 KB，支持一键下载） | 优先对准瞳孔；检测多人闭眼与面部失焦 |
 | **2** | **鸟眼 / 常见动物眼** | CUB-200 鸟眼 / RTMPose AP-10K ONNX | CUB-200 鸟眼 / RTMPose AP-10K ONNX | 结合主体检测框精定位鸟类与猫狗等动物眼部 |
-| **3** | **通用主体检测** | YOLOv8n ONNX（COCO 80 类） | YOLOv8n ONNX（COCO 80 类） | 覆盖飞鸟、飞机、汽车、宠物等主体 + 框内合焦平面精修 |
+| **3** | **通用主体检测** | YOLOv8n ONNX（COCO 80 类） | YOLOv8n ONNX（COCO 80 类） | 覆盖飞鸟、飞机、汽车、宠物等主体 + 框内合焦平面精修；飞机额外支持机头 / 座舱 / 垂尾等部位级合焦 |
 | **4** | **兜底合焦定位** | OpenCV 分块拉普拉斯锐度峰值 | OpenCV 分块拉普拉斯锐度峰值 | 离线或无模型时零依赖兜底，永不阻塞启动 |
 
 ## 常见设置与进阶用法
