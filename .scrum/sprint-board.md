@@ -113,7 +113,7 @@ US-16 (人眼 + 通用主体合焦) ──▶ US-17 (鸟眼 + 动物眼 ONNX)
 | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
 | `US-19` | 双图锁定对比（单调进度、切锁自动标删与当前排序列表直达选图） | P1 | Done (PO Accepted) | `Done` | 2 | [US-19.md](specs/US-19.md) | [REV-19.md](reviews/REV-19.md) | 跨平台共用（Layer 1）；5 文件；第 3 轮 QA `PASS`（`8 passed`），含加载状态保持与 `[键1]`/`[键2]` 统一，PO 已验收关闭 |
 | `US-20` | 双击照片弹出独立检视窗口（超大 100% 焦点框、多布局切换与各窗格自由调大小） | P1 | PO (auto-committed) | `PO Acceptance` | 1 | [US-20.md](specs/US-20.md) | [REV-20.md](reviews/REV-20.md) | 跨平台共用（Layer 1）；4 文件；第 2 轮 QA `PASS`（`14 passed`），已本地 `auto-committed` 待 Gate 4 |
-| `US-21` | 实现跨主流软件兼容的星级元数据写入引擎 `core/rating_writer.py`（XMP 旁车 + JPEG 无损内嵌 XMP） | P1 | Developer (`dev`) | `In Progress` | 0 | [US-21.md](specs/US-21.md) | - | 跨平台共用（Layer 1/2）；3 文件；零新依赖、无 Schema 变更；支持 Lightroom/ACR/Capture One/DxO/Windows 资源管理器 |
+| `US-21` | 实现跨主流软件兼容的星级元数据写入引擎 `core/rating_writer.py`（XMP 旁车 + JPEG 无损内嵌 XMP） | P1 | PO (auto-committed) | `PO Acceptance` | 1 | [US-21.md](specs/US-21.md) | [REV-21.md](reviews/REV-21.md) | 跨平台共用（Layer 1/2）；3 文件；第 2 轮 QA `PASS`（`29 passed`），已本地 `auto-committed` 待 Gate 4 |
 | `US-22` | UI 接入星级编辑（检查器/独立检视窗/双图对比窗鼠标点选 + 0–5 快捷键 + 右键批量打星） | P1 | Tech Lead → Developer | `Spec Ready` | 0 | [US-22.md](specs/US-22.md) | - | 跨平台共用（Layer 1）；6 文件；依赖 `US-21`、`US-20`（串行）；保留对比窗 `1`/`2` 保留键不冲突 |
 
 ---

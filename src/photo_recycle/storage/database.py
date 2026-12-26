@@ -483,6 +483,36 @@ class PhotoDatabase:
             )
             self._conn.commit()
 
+    def update_photo_rating_metadata(
+        self,
+        photo_id: int,
+        rating: int,
+        *,
+        sidecars: list[str] | None = None,
+        file_size: int | None = None,
+        mtime_ns: int | None = None,
+    ) -> None:
+        """Update photo rating, rating_checked=1, and optionally sidecars_json / file_size / mtime_ns."""
+        clamped = max(0, min(5, int(rating)))
+        sets = ["rating = ?", "rating_checked = 1"]
+        params: list[object] = [clamped]
+        if sidecars is not None:
+            sets.append("sidecars_json = ?")
+            params.append(json.dumps(sidecars, ensure_ascii=False))
+        if file_size is not None:
+            sets.append("file_size = ?")
+            params.append(int(file_size))
+        if mtime_ns is not None:
+            sets.append("mtime_ns = ?")
+            params.append(int(mtime_ns))
+        params.append(int(photo_id))
+        with self._lock:
+            self._conn.execute(
+                f"UPDATE photos SET {', '.join(sets)} WHERE id = ?",
+                params,
+            )
+            self._conn.commit()
+
     def update_photo_focus(
         self,
         photo_id: int,
