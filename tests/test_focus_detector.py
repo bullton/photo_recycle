@@ -213,7 +213,14 @@ def test_yolo_person_crop_refines_to_human_eye_focus(monkeypatch) -> None:
     assert abs(result.y - 0.256) < 0.02
 
 
-def test_salient_subject_and_in_focus_plane_refinement() -> None:
+def test_salient_subject_and_in_focus_plane_refinement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _NoU2Net:
+        def detect_subject(self, _rgb):
+            return None
+
+    monkeypatch.setattr(focus_detector, "get_saliency_detector", lambda: _NoU2Net())
     width, height = 800, 600
     image = make_blurred_rgb(w=width, h=height, seed=5)
     sharp = make_sharp_rgb(w=width, h=height, seed=6)

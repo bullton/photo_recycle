@@ -29,7 +29,6 @@ from photo_recycle.config import (
     ANIMAL_EYE_MODEL_FILENAME,
     BIRD_EYE_MODEL_FILENAME,
     SALIENCY_MODEL_FILENAME,
-    YOLO_MODEL_FILENAME,
     YUNET_MODEL_FILENAME,
     QualityThresholds,
     get_models_dir,
@@ -235,7 +234,6 @@ class MainWindow(QMainWindow):
         self._model_worker: _ModelDownloadWorker | None = None
         self._model_cancel_event: threading.Event | None = None
         self._model_mode: str = "yolo"
-        self._model_yolo_variant: str = "yolov8n"
         self._compare_dialog: PhotoCompareDialog | None = None
         self._inspect_dialog: PhotoInspectDialog | None = None
         self._inspect_layout_mode: LayoutMode = "focus_dominant"
@@ -917,8 +915,6 @@ class MainWindow(QMainWindow):
         variant: str = "yolov8n",
     ) -> None:
         self._model_mode = mode
-        if mode == "yolo":
-            self._model_yolo_variant = variant
         self._model_cancel_event = threading.Event()
         self._model_thread = QThread(self)
         self._model_worker = _ModelDownloadWorker(

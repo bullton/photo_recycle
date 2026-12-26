@@ -114,6 +114,31 @@ def _remove_tmp(tmp: Path) -> None:
         unlink_safe(tmp)
 
 
+@contextlib.contextmanager
+def _suppress_opencv_warnings():
+    """Temporarily set OpenCV log level to ERROR during FaceDetectorYN creation."""
+    cv_logging = getattr(getattr(cv2, "utils", None), "logging", None)
+    get_level = getattr(cv_logging, "getLogLevel", None)
+    set_level = getattr(cv_logging, "setLogLevel", None)
+    err_level = getattr(cv_logging, "LOG_LEVEL_ERROR", None)
+    if get_level is None or set_level is None or err_level is None:
+        yield
+        return
+    prev_level = None
+    try:
+        prev_level = get_level()
+        if prev_level > err_level:
+            set_level(err_level)
+    except Exception:  # noqa: BLE001 - best-effort log silencing
+        prev_level = None
+    try:
+        yield
+    finally:
+        if prev_level is not None:
+            with contextlib.suppress(Exception):
+                set_level(prev_level)
+
+
 def download_yunet_model(
     dest_path: Path | None = None,
     url: str | None = None,
@@ -218,22 +243,23 @@ class OnnxFaceBackend:
             model_path = self._resolve_path()
             if not model_path.is_file():
                 return None
-            try:
-                buffer = np.frombuffer(
-                    Path(to_fs_path(model_path)).read_bytes(),
-                    dtype=np.uint8,
-                )
-                detector = cv2.FaceDetectorYN.create(
-                    "onnx",
-                    buffer,
-                    np.array([], dtype=np.uint8),
-                    (320, 320),
-                )
-            except Exception:
+            with _suppress_opencv_warnings():
                 try:
-                    detector = cv2.FaceDetectorYN.create(str(model_path), "", (320, 320))
+                    buffer = np.frombuffer(
+                        Path(to_fs_path(model_path)).read_bytes(),
+                        dtype=np.uint8,
+                    )
+                    detector = cv2.FaceDetectorYN.create(
+                        "onnx",
+                        buffer,
+                        np.array([], dtype=np.uint8),
+                        (320, 320),
+                    )
                 except Exception:
-                    return None
+                    try:
+                        detector = cv2.FaceDetectorYN.create(str(model_path), "", (320, 320))
+                    except Exception:
+                        return None
             self._detector = detector
             return detector
 

@@ -1,6 +1,6 @@
 # PhotoRecycle Sprint 任务看板（Sprint Board）
 
-> **当前阶段**：`v0.2.0` 已发布；**Sprint 4（v0.3.0）** 全部 4 项已完成独立 QA 并停在里程碑 **Gate 4**：`US-23`（`a8f688c`）──▶ `US-24`（`e2ddf5a`）──▶ `US-25`（`cb34912`）──▶ `US-26`（`PO Acceptance`）
+> **当前阶段**：**`v0.3.0`（Sprint 4：`US-23`~`US-26`）全部已完成并经 PO 验收关闭**（待发布推送 / M5 待启动）
 > **参考规划文档**：[V0_3_0_PLAN.md](../docs/V0_3_0_PLAN.md)（v0.3.0 总规划）、[WINDOWS_ADAPTATION_PLAN.md](../docs/WINDOWS_ADAPTATION_PLAN.md)（M0–M4 已完成）、[PRODUCT_ROADMAP.md](../docs/PRODUCT_ROADMAP.md)  
 > **流程规范真相源**：[rules.md](rules.md)
 
@@ -124,10 +124,10 @@ US-16 (人眼 + 通用主体合焦) ──▶ US-17 (鸟眼 + 动物眼 ONNX)
 
 | Story ID | 标题 | 优先级 | 负责角色 | 状态 | 返工次数 | Spec | Review | 备注 |
 | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| `US-23` | 主体排序引入合焦锐度加权、Top-K 眼部顺延与漏检局部二次检测 | P0 | PO (auto-committed) | `PO Acceptance` | 0 | [US-23.md](specs/US-23.md) | [REV-23.md](reviews/REV-23.md) | v0.3.0 Step 1；3 文件；第 1 轮 QA `PASS`（`25 passed`，零缺陷），已本地 `auto-committed` 待 Gate 4 |
-| `US-24` | 接入 `U²-Net-P` 深度显著性前景分割与像素级掩码合焦（整理模型管理行） | P0 | PO (auto-committed) | `PO Acceptance` | 0 | [US-24.md](specs/US-24.md) | [REV-24.md](reviews/REV-24.md) | v0.3.0 Step 2；6 小文件；第 1 轮 QA `PASS`（`32 passed`，0 Blocker/0 Major），已本地 `auto-committed` 待 Gate 4 |
-| `US-25` | 支持物体检测模型三档切换（`YOLOv8n` / `YOLO11s` / `YOLO11m`）与自动回退 | P1 | PO (auto-committed) | `PO Acceptance` | 0 | [US-25.md](specs/US-25.md) | [REV-25.md](reviews/REV-25.md) | v0.3.0 Step 3；5 文件；第 1 轮 QA `PASS`（`33 passed`，0 Blocker/0 Major），已本地 `auto-committed` 待 Gate 4 |
-| `US-26` | Inspector/独立检视窗全分辨率原图二次焦点精修与 `v0.3.0` 版本收官 | P1 | PO (auto-committed) | `PO Acceptance` | 0 | [US-26.md](specs/US-26.md) | [REV-26.md](reviews/REV-26.md) | v0.3.0 Step 4；5 文件；第 1 轮 QA `PASS`（`37 passed` + `test_inspect_dialog` `3 passed`，0 Blocker/0 Major），已本地 `auto-committed` 待 Gate 4 |
+| `US-23` | 主体排序引入合焦锐度加权、Top-K 眼部顺延与漏检局部二次检测 | P0 | Done (PO Accepted) | `Done` | 0 | [US-23.md](specs/US-23.md) | [REV-23.md](reviews/REV-23.md) | v0.3.0 Step 1；3 文件；第 1 轮 QA `PASS`（`25 passed`，零缺陷），PO 已实机验收关闭 |
+| `US-24` | 接入 `U²-Net-P` 深度显著性前景分割与像素级掩码合焦（整理模型管理行） | P0 | Done (PO Accepted) | `Done` | 0 | [US-24.md](specs/US-24.md) | [REV-24.md](reviews/REV-24.md) | v0.3.0 Step 2；6 小文件；第 1 轮 QA `PASS`（`32 passed`，0 Blocker/0 Major），PO 已实机验收关闭 |
+| `US-25` | 支持物体检测模型三档切换（`YOLOv8n` / `YOLO11s` / `YOLO11m`）与自动回退 | P1 | Done (PO Accepted) | `Done` | 0 | [US-25.md](specs/US-25.md) | [REV-25.md](reviews/REV-25.md) | v0.3.0 Step 3；5 文件；第 1 轮 QA `PASS`（`33 passed`，0 Blocker/0 Major），PO 已实机验收关闭 |
+| `US-26` | Inspector/独立检视窗全分辨率原图二次焦点精修与 `v0.3.0` 版本收官 | P1 | Done (PO Accepted) | `Done` | 0 | [US-26.md](specs/US-26.md) | [REV-26.md](reviews/REV-26.md) | v0.3.0 Step 4；5 文件；第 1 轮 QA `PASS`（`37 passed` + `test_inspect_dialog` `3 passed`），已同步 `__version__`/`CHANGELOG.md`/OpenCV5 静音，PO 已实机验收关闭 |
 
 ### Sprint 4（v0.3.0）严格串行执行依赖链
 ```text
@@ -173,7 +173,7 @@ US-23 (锐度排序 + Top-3 + 2×局部复检) ──▶ US-24 (U²-Net-P 深度
 | 2026-12-26 | **Gate 1（增补 Story）** | `US-21`, `US-22` | PO 确认并要求除数字键外全部看图界面均支持鼠标点选星级；已更新 [US-22.md](specs/US-22.md) 覆盖检查器/独立检视窗/双图对比窗点选与右键菜单，批准串行自动执行 `US-21 → US-22`。 | ✅ 已关闭 |
 | 2026-12-26 | **Gate 4（里程碑验收）** | `US-20`, `US-21`, `US-22` | 独立多布局检视窗（`US-20`）与主流软件兼容星级编辑（`US-21` + `US-22`，含 QSS 零警告修复）全部通过独立 QA 审查（[REV-20.md](reviews/REV-20.md)~[REV-22.md](reviews/REV-22.md) 均为 `PASS`），PO 已验收关闭并随 `v0.2.0` 发布推送。 | ✅ 已关闭 |
 | 2026-12-26 | **Gate 1（v0.3.0 / Sprint 4）** | `US-23`~`US-26` | PO 已确认 v0.3.0 总规划（[V0_3_0_PLAN.md](../docs/V0_3_0_PLAN.md)）及 `US-23`~`US-26` 四份 Spec，批准交由外部开发窗口按 `US-23 → US-24 → US-25 → US-26` 严格串行推进。 | ✅ 已关闭 |
-| 2026-12-26 | **Gate 4（Sprint 4 / v0.3.0 里程碑）** | `US-23`~`US-26` | `US-23`~`US-26` 全部第 1 轮一次通过独立 QA（[REV-23.md](reviews/REV-23.md)~[REV-26.md](reviews/REV-26.md) 均为 `PASS`，0 Blocker / 0 Major，最终聚合验收 `37 passed` + `test_inspect_dialog` `3 passed`）并完成 4 次独立本地 commit（未 push）；另记录非阻塞后续项：同步 `src/photo_recycle/__init__.py` `__version__ = "0.3.0"` 与 `CHANGELOG.md`（使 `tests/test_version.py` 保持通过）。 | ⏸️ 等待 PO 验收 |
+| 2026-12-26 | **Gate 4（Sprint 4 / v0.3.0 里程碑）** | `US-23`~`US-26` | `US-23`~`US-26` 全部一次通过独立 QA（[REV-23.md](reviews/REV-23.md)~[REV-26.md](reviews/REV-26.md) 均为 `PASS`）并经 PO 实机验收关闭（小鸟识别效果显著提升）；同步完成 `__version__ = "0.3.0"`、`CHANGELOG.md`、`README.md` 与 OpenCV 5 `FaceDetectorYN` 启动告警静音修复。 | ✅ 已关闭 |
 
 ---
 
@@ -190,7 +190,7 @@ US-23 (锐度排序 + Top-3 + 2×局部复检) ──▶ US-24 (U²-Net-P 深度
 - **US-19（双图锁定连拍选图体验增强，P1）**：✅ 已完成（`Done`）
 - **US-20（双击照片独立多布局自由缩放检视窗，P1）**：✅ 已完成（`Done`）
 - **US-21 + US-22（跨主流软件 XMP/JPEG 无损星级编辑与全界面打星，P1）**：✅ 已完成（`Done`）
-- **Sprint 4（v0.3.0 识别率与精准合焦升级：`US-23`~`US-26`，P0/P1）**：⏸️ 全部 `PO Acceptance`（`REV-23`~`REV-26` 均一次 `PASS`，停在里程碑 Gate 4 待 PO 验收与发布）
+- **Sprint 4（v0.3.0 识别率与精准合焦升级：`US-23`~`US-26`，P0/P1）**：✅ 已完成（全部 `Done`，PO 实机验收通过）
 - **已知问题（Mac 端待复现）**：`REV-18` 记录的 `test_scanner_db` / `test_rating` 各 1 项在 Windows 端实测通过（`2 passed`），保留给 Mac 端单独复现
 - **M5（打包与文档，P2）**：`W5-1`~`W5-2`（待 v0.3.0 实测稳定后启动）
 - **v0.4.0+ 延展候选**：轻量 MegaDetector v6（<60MB ONNX）生态全物种召回、相机 MakerNote 原生 AF 点解析

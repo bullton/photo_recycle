@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">PhotoRecycle</h1>
 <p align="center"><strong>AI 眼部对焦看细节，双图锁定挑连拍，联动安全清废片。</strong></p>
-<p align="center"><strong>v0.2.0</strong>　·　<strong>macOS &amp; Windows</strong>　·　Python 3.12 + PySide6　·　本地硬盘 &amp; SMB / NAS 数 TB 图库</p>
+<p align="center"><strong>v0.3.0</strong>　·　<strong>macOS &amp; Windows</strong>　·　Python 3.12 + PySide6　·　本地硬盘 &amp; SMB / NAS 数 TB 图库</p>
 <p align="center">
   <a href="#第一次使用"><strong>快速开始</strong></a>
   　·　<a href="#从一组连拍中挑出清晰的一张">连拍双图选片</a>
@@ -14,6 +14,13 @@
 </p>
 
 ![PhotoRecycle 主界面：左侧懒加载目录树与三态星标、中间虚拟化评分网格、右侧 100% 鸟眼 AI 焦点细节框与直方图](docs/screenshots/main-window.png)
+
+## v0.3.0 更新
+
+- **远景小目标召回与合焦锐度排序**　主体排序引入 Tenengrad 合焦锐度加权（浅景深不再被虚化前景抢焦）、Tier 2 前 Top-3 候选顺延眼部检测，全图漏检自动触发中心 2× 局部二次复检，远景小鸟与生态主体识别率大幅跃升。
+- **任意通用物体深度前景分割（`U²-Net-P`）**　支持一键下载 4.4MB `u2netp.onnx` 前景分割模型，对花卉、美食、手办、昆虫等非 COCO 物体在主体真实轮廓像素内精准合焦（未下载时无缝降级 OpenCV 显著性），并将模型入口整理为独立管理行。
+- **YOLO 物体检测三档切换**　支持 `YOLOv8n`（12MB）/ `YOLO11s`（36MB）/ `YOLO11m`（77MB）按需切换与下载，未下载所选档位时自动优雅回退至本机已有模型。
+- **原图 2048px 二次焦点精修**　右侧检查器与独立检视窗在加载全分辨率原图时自动对粗焦点执行二次精修，严格按精度层级升级（如「鸟」→「鸟眼」）并静默回写数据库。
 
 ## v0.2.0 更新
 
