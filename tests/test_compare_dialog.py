@@ -536,3 +536,93 @@ def test_compare_dialog_preserves_and_displays_existing_review_statuses_on_load(
 
     dlg.close()
     assert win.close() is True
+
+
+def test_compare_dialog_align_focus_100_preserves_offset_on_pan_and_switch(
+    qtbot,
+    db_and_cache: tuple[PhotoDatabase, ThumbCache],
+    tmp_path: Path,
+) -> None:
+    db, cache = db_and_cache
+    lib = tmp_path / "focus_pan"
+    lib.mkdir()
+    for i in range(3):
+        save_rgb_as_jpg(make_sharp_rgb(w=2400, h=1600, seed=300 + i), lib / f"FP_{i:02d}.jpg")
+
+    PhotoScanner(db, cache, QualityThresholds()).scan_directory(lib, workers_override=2)
+    photos = db.query_photos(FilterCriteria())
+    assert len(photos) == 3
+    p0, p1, p2 = (p.id for p in photos)
+
+    # Distinct focus coordinates simulating a moving subject across burst frames
+    db.update_photo_focus(p0, 0.28, 0.36, "鸟眼")
+    db.update_photo_focus(p1, 0.64, 0.52, "鸟眼")
+    db.update_photo_focus(p2, 0.74, 0.40, "鸟眼")
+    photos = db.query_photos(FilterCriteria())
+
+    dlg = PhotoCompareDialog(db, cache, photos)
+    dlg.resize(1280, 820)
+    dlg.show()
+    qtbot.addWidget(dlg)
+    qtbot.waitUntil(lambda: p0 in dlg._full_res_cache and p1 in dlg._full_res_cache, timeout=5000)
+
+    # 1. Align focus 100% -> each pane centers on its own focus and records offset (rx - lx, ry - ly)
+    dlg.align_focus_100()
+    assert abs(dlg.left_view.current_scale - 1.0) < 1e-3
+    assert abs(dlg.right_view.current_scale - 1.0) < 1e-3
+    assert abs(dlg.left_view.center_norm[0] - 0.28) < 1e-3
+    assert abs(dlg.left_view.center_norm[1] - 0.36) < 1e-3
+    assert abs(dlg.right_view.center_norm[0] - 0.64) < 1e-3
+    assert abs(dlg.right_view.center_norm[1] - 0.52) < 1e-3
+    assert abs(dlg.sync_offset[0] - 0.36) < 1e-3
+    assert abs(dlg.sync_offset[1] - 0.16) < 1e-3
+
+    # 2. Panning left pane via real scrollbars moves right pane by the exact same delta (keeps focus aligned)
+    h_bar = dlg.left_view.horizontalScrollBar()
+    v_bar = dlg.left_view.verticalScrollBar()
+    assert h_bar.maximum() > h_bar.minimum()
+    assert v_bar.maximum() > v_bar.minimum()
+    h_bar.setValue(h_bar.value() + 120)  # +0.05 of 2400px
+    v_bar.setValue(v_bar.value() + 80)   # +0.05 of 1600px
+
+    lx_after, ly_after = dlg.left_view.center_norm
+    rx_after, ry_after = dlg.right_view.center_norm
+    assert abs((rx_after - lx_after) - 0.36) < 0.01
+    assert abs((ry_after - ly_after) - 0.16) < 0.01
+
+    # 3. Panning right pane back keeps left pane aligned with the same relative offset
+    rh_bar = dlg.right_view.horizontalScrollBar()
+    rv_bar = dlg.right_view.verticalScrollBar()
+    rh_bar.setValue(rh_bar.value() - 96)  # -0.04 of 2400px
+    rv_bar.setValue(rv_bar.value() - 48)  # -0.03 of 1600px
+
+    lx_back, ly_back = dlg.left_view.center_norm
+    rx_back, ry_back = dlg.right_view.center_norm
+    assert abs((rx_back - lx_back) - 0.36) < 0.01
+    assert abs((ry_back - ly_back) - 0.16) < 0.01
+
+    # 4. Switching to next candidate p2 preserves focus-relative delta on p2's own focus (0.74, 0.40)
+    dx_from_focus = lx_back - 0.28
+    dy_from_focus = ly_back - 0.36
+    assert dlg.next_candidate() is True
+    assert dlg.right_id == p2
+    qtbot.waitUntil(lambda: p2 in dlg._full_res_cache, timeout=5000)
+    assert abs(dlg.sync_offset[0] - (0.74 - 0.28)) < 1e-3
+    assert abs(dlg.sync_offset[1] - (0.40 - 0.36)) < 1e-3
+    assert abs(dlg.right_view.center_norm[0] - (0.74 + dx_from_focus)) < 0.01
+    assert abs(dlg.right_view.center_norm[1] - (0.40 + dy_from_focus)) < 0.01
+
+    # 5. Unchecking sync, manually nudging right, and re-checking sync preserves custom alignment offset
+    dlg.chk_sync.setChecked(False)
+    dlg.right_view.set_zoom_scale(1.0, center_norm=(0.60, 0.55), emit_signal=True)
+    # Left must not move while sync is off
+    assert abs(dlg.left_view.center_norm[0] - lx_back) < 0.01
+    dlg.chk_sync.setChecked(True)
+    custom_ox, custom_oy = dlg.sync_offset
+    assert abs(custom_ox - (0.60 - lx_back)) < 0.01
+    assert abs(custom_oy - (0.55 - ly_back)) < 0.01
+
+    # 6. Fit all resets focus alignment and sync offset back to (0, 0)
+    dlg.fit_all()
+    assert dlg.sync_offset == (0.0, 0.0)
+    dlg.close()

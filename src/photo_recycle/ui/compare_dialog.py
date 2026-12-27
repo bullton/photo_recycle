@@ -105,6 +105,10 @@ class _CompareSyncView(QGraphicsView):
     def current_scale(self) -> float:
         return 0.0 if self._is_fit else self._scale
 
+    @property
+    def center_norm(self) -> tuple[float, float]:
+        return self._center_norm
+
     def _capture_center_norm(self) -> tuple[float, float]:
         if not self._has_pixmap or self._item.pixmap().isNull():
             return 0.5, 0.5
@@ -120,12 +124,20 @@ class _CompareSyncView(QGraphicsView):
 
     def set_pixmap(self, pm: QPixmap | None, *, preserve_view: bool = False) -> None:
         if pm is None or pm.isNull():
-            self._item.setPixmap(QPixmap())
-            self._has_pixmap = False
+            self._syncing = True
+            try:
+                self._item.setPixmap(QPixmap())
+                self._has_pixmap = False
+            finally:
+                self._syncing = False
             return
-        self._item.setPixmap(pm)
-        self._scene.setSceneRect(pm.rect().toRectF())
-        self._has_pixmap = True
+        self._syncing = True
+        try:
+            self._item.setPixmap(pm)
+            self._scene.setSceneRect(pm.rect().toRectF())
+            self._has_pixmap = True
+        finally:
+            self._syncing = False
         if not preserve_view or self._is_fit:
             self.fit_in_view(emit_signal=False)
         else:
@@ -269,6 +281,8 @@ class PhotoCompareDialog(QDialog):
         self._signals = _CompareDecodeSignals(self)
         self._signals.loaded.connect(self._on_full_res_loaded)
         self._dark_title_bar_applied: bool = False
+        self._focus_aligned: bool = False
+        self._sync_offset: tuple[float, float] = (0.0, 0.0)  # (right_cx - left_cx, right_cy - left_cy)
 
         self.setWindowTitle(
             window_title or f"照片 PK 对比（共 {len(self.photos)} 张，支持固定基线对比）"
@@ -431,12 +445,15 @@ class PhotoCompareDialog(QDialog):
         top.addWidget(self.btn_200)
 
         self.btn_align_focus = QPushButton("对齐焦点 100%")
-        self.btn_align_focus.setToolTip("左右两侧分别居中到各自识别的主体/人眼焦点并缩放到 100%")
+        self.btn_align_focus.setToolTip(
+            "左右两侧分别居中到各自识别的主体/人眼焦点并缩放到 100%，拖动或切换候选时保持焦点相对对齐"
+        )
         self.btn_align_focus.clicked.connect(self.align_focus_100)
         top.addWidget(self.btn_align_focus)
 
         self.chk_sync = QCheckBox("同步缩放/平移")
         self.chk_sync.setChecked(True)
+        self.chk_sync.toggled.connect(self._on_sync_toggled)
         top.addWidget(self.chk_sync)
 
         self.btn_swap = QPushButton("⇄ 左右互换")
@@ -784,6 +801,8 @@ class PhotoCompareDialog(QDialog):
         self.btn_right_prev.setEnabled((not right_locked) and has_prev)
         self.btn_right_next.setEnabled((not right_locked) and has_next)
 
+        if reload_left or reload_right:
+            self._prepare_focus_aligned_centers(reload_left=reload_left, reload_right=reload_right)
         if reload_left:
             pm_l, _ = self._best_pixmap_for(left_rec)
             self.left_view.set_pixmap(pm_l, preserve_view=True)
@@ -839,15 +858,82 @@ class PhotoCompareDialog(QDialog):
         self._refresh_headers_and_views(reload_left=True, reload_right=True)
         self._refresh_filmstrip()
 
+    @property
+    def sync_offset(self) -> tuple[float, float]:
+        """Current relative normalized pan offset (right_cx - left_cx, right_cy - left_cy)."""
+        return self._sync_offset
+
+    def _focus_norm_for(self, photo_id: int) -> tuple[float, float]:
+        rec = self._by_id[photo_id]
+        fx = rec.focus_x if rec.focus_x is not None else 0.5
+        fy = rec.focus_y if rec.focus_y is not None else 0.5
+        return (max(0.0, min(1.0, float(fx))), max(0.0, min(1.0, float(fy))))
+
+    def _prepare_focus_aligned_centers(self, *, reload_left: bool, reload_right: bool) -> None:
+        """Keep newly loaded candidate/swapped photos aligned to their own focus + current pan delta."""
+        if not self._focus_aligned:
+            return
+        lx_f, ly_f = self._focus_norm_for(self._left_id)
+        rx_f, ry_f = self._focus_norm_for(self._right_id)
+        self._sync_offset = (rx_f - lx_f, ry_f - ly_f)
+
+        scale_l = self.left_view.current_scale
+        scale_r = self.right_view.current_scale
+        if scale_l <= 0.0 and scale_r <= 0.0:
+            return
+        target_scale = scale_l if scale_l > 0.0 else scale_r
+
+        if reload_right and not reload_left:
+            cur_lx, cur_ly = self.left_view.center_norm
+            dx, dy = cur_lx - lx_f, cur_ly - ly_f
+            self.right_view.set_zoom_scale(
+                target_scale,
+                center_norm=(rx_f + dx, ry_f + dy),
+                emit_signal=False,
+            )
+        elif reload_left and not reload_right:
+            cur_rx, cur_ry = self.right_view.center_norm
+            dx, dy = cur_rx - rx_f, cur_ry - ry_f
+            self.left_view.set_zoom_scale(
+                target_scale,
+                center_norm=(lx_f + dx, ly_f + dy),
+                emit_signal=False,
+            )
+        else:
+            self.left_view.set_zoom_scale(target_scale, center_norm=(lx_f, ly_f), emit_signal=False)
+            self.right_view.set_zoom_scale(target_scale, center_norm=(rx_f, ry_f), emit_signal=False)
+
+    def _on_sync_toggled(self, checked: bool) -> None:
+        if checked and self.left_view.current_scale > 0.0 and self.right_view.current_scale > 0.0:
+            lx, ly = self.left_view.center_norm
+            rx, ry = self.right_view.center_norm
+            self._sync_offset = (rx - lx, ry - ly)
+
     def _on_left_view_changed(self, scale: float, cx: float, cy: float) -> None:
-        if self.chk_sync.isChecked():
-            self.right_view.apply_sync(scale, cx, cy)
+        if not self.chk_sync.isChecked():
+            return
+        if scale <= 0.0:
+            self._focus_aligned = False
+            self._sync_offset = (0.0, 0.0)
+            self.right_view.apply_sync(0.0, 0.5, 0.5)
+            return
+        ox, oy = self._sync_offset
+        self.right_view.apply_sync(scale, cx + ox, cy + oy)
 
     def _on_right_view_changed(self, scale: float, cx: float, cy: float) -> None:
-        if self.chk_sync.isChecked():
-            self.left_view.apply_sync(scale, cx, cy)
+        if not self.chk_sync.isChecked():
+            return
+        if scale <= 0.0:
+            self._focus_aligned = False
+            self._sync_offset = (0.0, 0.0)
+            self.left_view.apply_sync(0.0, 0.5, 0.5)
+            return
+        ox, oy = self._sync_offset
+        self.left_view.apply_sync(scale, cx - ox, cy - oy)
 
     def fit_all(self) -> None:
+        self._focus_aligned = False
+        self._sync_offset = (0.0, 0.0)
         self.left_view.fit_in_view(emit_signal=False)
         self.right_view.fit_in_view(emit_signal=False)
 
@@ -862,12 +948,10 @@ class PhotoCompareDialog(QDialog):
             self.fit_all()
 
     def align_focus_100(self) -> None:
-        left_rec = self._by_id[self._left_id]
-        right_rec = self._by_id[self._right_id]
-        lx = left_rec.focus_x if left_rec.focus_x is not None else 0.5
-        ly = left_rec.focus_y if left_rec.focus_y is not None else 0.5
-        rx = right_rec.focus_x if right_rec.focus_x is not None else 0.5
-        ry = right_rec.focus_y if right_rec.focus_y is not None else 0.5
+        lx, ly = self._focus_norm_for(self._left_id)
+        rx, ry = self._focus_norm_for(self._right_id)
+        self._focus_aligned = True
+        self._sync_offset = (rx - lx, ry - ly)
         self.left_view.set_zoom_scale(1.0, center_norm=(lx, ly), emit_signal=False)
         self.right_view.set_zoom_scale(1.0, center_norm=(rx, ry), emit_signal=False)
 
