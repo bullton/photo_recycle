@@ -71,11 +71,15 @@
 
 | 版本 | 文件名 | 大小 | 下载 |
 | :--- | :--- | :---: | :--- |
-| v0.4.0（CPU 通用版） | `PhotoRecycle-v0.4.0-win64-portable.zip` | 约 139 MB | [夸克网盘](https://pan.quark.cn/s/8471374b7299?pwd=nVxJ)（提取码：`nVxJ`） |
+| v0.4.0（CPU 通用版） | `PhotoRecycle-v0.4.0-win64-portable.zip` | 约 139 MB | [夸克网盘](https://pan.quark.cn/s/8471374b7299?pwd=nVxJ)（提取码：`nVxJ`，需登录） |
+
+> [!IMPORTANT]
+> 夸克网盘分享**需登录后下载**：打开链接后使用手机号登录或夸克 APP 扫码，登录成功后勾选文件，点击页面底部「下载」即可（也可先「保存到网盘」再在夸克 APP 内下载）。
+> 如果超链接无法点击，请直接复制完整链接到浏览器打开：`https://pan.quark.cn/s/8471374b7299?pwd=nVxJ`
 
 **使用步骤**：
 
-1. 下载 ZIP 并解压到任意目录（例如 `D:\PhotoRecycle\`），解压后可见 `PhotoRecycle\PhotoRecycle.exe`。
+1. 打开上方链接并登录夸克账号，下载 `PhotoRecycle-v0.4.0-win64-portable.zip`，解压到任意目录（例如 `D:\PhotoRecycle\`），解压后可见 `PhotoRecycle\PhotoRecycle.exe`。
 2. 双击 `PhotoRecycle\PhotoRecycle.exe` 启动。若首次运行被 Windows SmartScreen 拦截，点击「更多信息 → 仍要运行」即可。
 3. 便携包无需安装 Python 或 `uv`；所有 `.onnx` 模型均不随包内置，可在界面右上角「设置与阈值」按需一键下载。
 
