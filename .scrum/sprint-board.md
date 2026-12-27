@@ -1,6 +1,6 @@
 # PhotoRecycle Sprint 任务看板（Sprint Board）
 
-> **当前阶段**：**Sprint 7（v0.4.0 划图与浏览性能大跃升）** 全部 4 项已完成独立 QA 并本地提交，停在 **里程碑级 Gate 4（待 PO 验收）**：`US-33`（`13083c2`）──▶ `US-34`（`a4c3acc`）──▶ `US-35`（`aee1817`）──▶ `US-36`（`PO Acceptance`）
+> **当前阶段**：**Sprint 7（v0.4.0 划图与浏览性能大跃升）** 已完成并经 PO 验收关闭（`US-33`~`US-36` 全部 `Done`，已发布 `v0.4.0`）
 > **参考规划文档**：[V0_4_0_PLAN.md](../docs/V0_4_0_PLAN.md)（v0.4.0 性能总规划）、[V0_3_0_PLAN.md](../docs/V0_3_0_PLAN.md)（v0.3.0 总规划）、[WINDOWS_ADAPTATION_PLAN.md](../docs/WINDOWS_ADAPTATION_PLAN.md)（M0–M5 全部完成）、[PRODUCT_ROADMAP.md](../docs/PRODUCT_ROADMAP.md)  
 > **流程规范真相源**：[rules.md](rules.md)
 
@@ -181,10 +181,10 @@ US-31 (W5-1: frozen 路径修复 + PyInstaller .spec + build_windows.ps1) ──
 
 | Story ID | 标题 | 优先级 | 负责角色 | 状态 | 返工次数 | Spec | Review | 备注 |
 | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| `US-33` | 焦点精修按需触发（默认零实时 AI）、单图/检视窗「精修焦点」按钮与切图解码减负 | P0 | PO (auto-committed) | `PO Acceptance` | 0 | [US-33.md](specs/US-33.md) | [REV-33.md](reviews/REV-33.md) | v0.4.0 Step 1；6 文件；第 1 轮 QA `PASS`（`21 passed` + 附加 `29 passed`，零缺陷），已本地 `auto-committed` 待 Gate 4 |
-| `US-34` | 跨窗口共享全分辨率有界 LRU 缓存与方向感知预读（Lookahead） | P0 | PO (auto-committed) | `PO Acceptance` | 1 | [US-34.md](specs/US-34.md) | [REV-34.md](reviews/REV-34.md) | v0.4.0 Step 2；5 文件；第 2 轮独立 QA `PASS`（D-1/D-2 全部闭环，`26 passed`，零缺陷），已本地 `auto-committed` 待 Gate 4 |
-| `US-35` | 照片网格 60FPS 滚动与缩略图双池引擎重构 | P0 | PO (auto-committed) | `PO Acceptance` | 1 | [US-35.md](specs/US-35.md) | [REV-35.md](reviews/REV-35.md) | v0.4.0 Step 3；5 文件；第 2 轮独立 QA `PASS`（D-1/D-2 全部闭环，核心 `11 passed` / 含 `test_win_ui` `19 passed`，零缺陷），已本地 `auto-committed` 待 Gate 4 |
-| `US-36` | 双图对比窗深度性能优化、左右「精修焦点」按钮与 `v0.4.0` 发布收官 | P1 | PO (auto-committed) | `PO Acceptance` | 0 | [US-36.md](specs/US-36.md) | [REV-36.md](reviews/REV-36.md) | v0.4.0 Step 4；7 文件；第 1 轮独立 QA `PASS`（专项 `41 passed` / 全量 `174 passed`，0 Blocker / 0 Major），已本地 `auto-committed` 待 Gate 4 |
+| `US-33` | 焦点精修按需触发（默认零实时 AI）、单图/检视窗「精修焦点」按钮与切图解码减负 | P0 | Done (PO Accepted) | `Done` | 0 | [US-33.md](specs/US-33.md) | [REV-33.md](reviews/REV-33.md) | v0.4.0 Step 1；6 文件；第 1 轮 QA `PASS`（`21 passed` + 附加 `29 passed`，零缺陷），PO 已验收关闭 |
+| `US-34` | 跨窗口共享全分辨率有界 LRU 缓存与方向感知预读（Lookahead） | P0 | Done (PO Accepted) | `Done` | 1 | [US-34.md](specs/US-34.md) | [REV-34.md](reviews/REV-34.md) | v0.4.0 Step 2；5 文件；第 2 轮独立 QA `PASS`（D-1/D-2 全部闭环，`26 passed`，零缺陷），PO 已验收关闭 |
+| `US-35` | 照片网格 60FPS 滚动与缩略图双池引擎重构 | P0 | Done (PO Accepted) | `Done` | 1 | [US-35.md](specs/US-35.md) | [REV-35.md](reviews/REV-35.md) | v0.4.0 Step 3；5 文件；第 2 轮独立 QA `PASS`（D-1/D-2 全部闭环，核心 `11 passed` / 含 `test_win_ui` `19 passed`，零缺陷），PO 已验收关闭 |
+| `US-36` | 双图对比窗深度性能优化、左右「精修焦点」按钮与 `v0.4.0` 发布收官 | P1 | Done (PO Accepted) | `Done` | 0 | [US-36.md](specs/US-36.md) | [REV-36.md](reviews/REV-36.md) | v0.4.0 Step 4；7 文件；第 1 轮独立 QA `PASS`（专项 `41 passed` / 全量 `174 passed`，0 Blocker / 0 Major），PO 已验收关闭并发布 `v0.4.0` |
 
 ### Sprint 7（v0.4.0）严格串行执行依赖链
 ```text
@@ -241,7 +241,7 @@ US-33 (默认零实时AI + 单图/检视窗精修按钮) ──▶ US-34 (共享
 | 2026-12-27 | **Gate 1（Sprint 7 / v0.4.0）** | `US-33`~`US-36` | PO 已确认 `V0_4_0_PLAN.md` 及 `US-33`~`US-36` 四份 Spec（默认纯用扫描焦点零实时 AI + 三端手动「精修焦点」按钮 + 共享缓存/预读 + 60FPS 缩略图双池 + 增量胶片条），批准交由 `/teamwork` 严格串行推进 `US-33 → US-34 → US-35 → US-36`。 | ✅ 已关闭 |
 | 2026-12-27 | **QA 复核（Sprint 7）** | `US-34` | 第 1 轮独立 QA 为 `CHANGES_REQUESTED`（[REV-34.md](reviews/REV-34.md)）：`Major` D-1 在途重叠邻图预读丢失、`Minor` D-2 删除前提前失效缓存；返工 1 次后第 2 轮独立 QA `PASS`（`26 passed`，0 缺陷）。 | ✅ 已关闭 |
 | 2026-12-27 | **QA 复核（Sprint 7）** | `US-35` | 第 1 轮独立 QA 为 `CHANGES_REQUESTED`（[REV-35.md](reviews/REV-35.md)）：`Major` D-1 快慢任务异常保护漏口、`Minor` D-2 `QTimer.singleShot` 上下文绑定；返工 1 次后第 2 轮独立 QA `PASS`（核心 `11 passed`，0 缺陷）。 | ✅ 已关闭 |
-| 2026-12-27 | **Gate 4（Sprint 7 / v0.4.0 里程碑）** | `US-33`~`US-36` | Sprint 7 全部 4 项 Story 均通过独立 QA 审查（[REV-33.md](reviews/REV-33.md)~[REV-36.md](reviews/REV-36.md) 全部 `PASS`，专项 `41 passed` / 全量 `174 passed`，版本号升级至 `v0.4.0`，`uv.lock` 未污染）并完成 4 次独立本地提交，停在里程碑 Gate 4 待 PO 实机验收与推送确认。 | ⏳ 待 PO 验收 |
+| 2026-12-27 | **Gate 4（Sprint 7 / v0.4.0 里程碑）** | `US-33`~`US-36` | Sprint 7 全部 4 项 Story 均通过独立 QA 审查（[REV-33.md](reviews/REV-33.md)~[REV-36.md](reviews/REV-36.md) 全部 `PASS`，专项 `41 passed` / 全量 `174 passed`，版本号升级至 `v0.4.0`），PO 已确认验收关闭并推送发布、产出 `v0.4.0` Windows 便携包。 | ✅ 已关闭 |
 
 ---
 
@@ -263,6 +263,6 @@ US-33 (默认零实时AI + 单图/检视窗精修按钮) ──▶ US-34 (共享
 - **US-30（macOS CoreML 飞机部位推理报错修复，P1）**：✅ 已完成（`Done`，PO 实机验收通过）
 - **已知问题（Mac 端待复现）**：`REV-18` 记录的 `test_scanner_db` / `test_rating` 各 1 项在 Windows 端实测通过（`2 passed`），保留给 Mac 端单独复现；另 `test_win_ui::test_dark_palette_and_fusion_style_applied` 在 macOS 会话下既有失败（stash 基线可复现），待独立排查
 - **M5（Windows 便携打包与文档，Sprint 6：`US-31`~`US-32`，P1/P2）**：✅ 已完成（全部 `Done`，已产出 `v0.3.2` Windows 便携包）
-- **Sprint 7（v0.4.0 划图与浏览性能大跃升：`US-33`~`US-36`，P0/P1）**：🚀 Gate 1 已确认，交由 `/teamwork` 串行实施
+- **Sprint 7（v0.4.0 划图与浏览性能大跃升：`US-33`~`US-36`，P0/P1）**：✅ 已完成（全部 `Done`，已发布 `v0.4.0` 并产出 Windows 便携包）
 - **macOS 打包（`.app`/`.dmg`）**：📋 待后续在 Mac 机上单独规划执行
 - **v0.4.0+ 延展候选**：轻量 MegaDetector v6（<60MB ONNX）生态全物种召回、相机 MakerNote 原生 AF 点解析
