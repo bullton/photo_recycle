@@ -1,6 +1,6 @@
 # PhotoRecycle Sprint 任务看板（Sprint Board）
 
-> **当前阶段**：**Sprint 6（M5 Windows 便携打包与文档收尾：`US-31`~`US-32`）** 已通过 **Gate 1**，待新窗口 `/teamwork` 严格串行执行 `US-31 → US-32` 并实机产出 Windows 便携包（`dist/PhotoRecycle-v0.3.1-win64-portable.zip`）
+> **当前阶段**：**Sprint 6（M5 Windows 便携打包与文档收尾）** 串行推进中：`US-31`（`PO Acceptance`）──▶ `US-32`（`Spec Ready`）
 > **参考规划文档**：[V0_3_0_PLAN.md](../docs/V0_3_0_PLAN.md)（v0.3.0 总规划）、[WINDOWS_ADAPTATION_PLAN.md](../docs/WINDOWS_ADAPTATION_PLAN.md)（M0–M4 已完成）、[PRODUCT_ROADMAP.md](../docs/PRODUCT_ROADMAP.md)  
 > **流程规范真相源**：[rules.md](rules.md)
 
@@ -165,7 +165,7 @@ US-27 (方案 A: 轮廓掩码 + PCA 姿态 + 部位特征 + Tier 3) ──▶ US
 
 | Story ID | 标题 | 优先级 | 负责角色 | 状态 | 返工次数 | Spec | Review | 备注 |
 | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| `US-31` | Windows PyInstaller `--onedir` 打包规范、frozen 资源路径修复与一键构建脚本 | P1 | Developer (Approved) | `Spec Ready` | 0 | [US-31.md](specs/US-31.md) | - | 对应 `W5-1`（方案 A）；6 文件；Gate 1 已确认，无 Gate 2 变更；含 `_internal` / `_MEIPASS` 修复、`aircraft_prompts_clip_vitb32.npz` 内置、`assets/icon.ico` 复用、`-OrtBackend cpu\|dml` 开关与自动产物自检 |
+| `US-31` | Windows PyInstaller `--onedir` 打包规范、frozen 资源路径修复与一键构建脚本 | P1 | PO (auto-committed) | `PO Acceptance` | 0 | [US-31.md](specs/US-31.md) | [REV-31.md](reviews/REV-31.md) | 对应 `W5-1`（方案 A）；6 文件；第 1 轮 QA `PASS`（`20 passed` + 实机产出 `138.89 MB` 便携 ZIP，0 Blocker/0 Major），已本地 `auto-committed` 待 Gate 4 |
 | `US-32` | 完善 Windows 打包发布文档、环境脚本收尾与全量回归核验 | P2 | Developer (Approved) | `Spec Ready` | 0 | [US-32.md](specs/US-32.md) | - | 对应 `W5-2`；依赖：`US-31`；3 文件；Gate 1 已确认；更新 `README.md`、`setup_windows.ps1` 与 `WINDOWS_ADAPTATION_PLAN.md` 进度表 |
 
 ### Sprint 6（M5）严格串行执行依赖链

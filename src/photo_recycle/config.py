@@ -270,6 +270,35 @@ def get_app_dir() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
+def get_resource_dir() -> Path:
+    """
+    Return read-only bundled resource root directory.
+    - When frozen by PyInstaller (sys.frozen is True and sys._MEIPASS is set),
+      returns Path(sys._MEIPASS) (e.g. <dist>/PhotoRecycle/_internal in PyInstaller 6.x).
+    - Otherwise returns get_app_dir() (project root in source mode).
+    """
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            return Path(meipass)
+    return get_app_dir()
+
+
+def resolve_bundled_resource(*parts: str) -> Path:
+    """
+    Resolve a bundled read-only resource path relative to resource root.
+    Checks get_resource_dir().joinpath(*parts) first, then get_app_dir().joinpath(*parts),
+    returning the first existing path (or the primary candidate if neither exists).
+    """
+    primary = get_resource_dir().joinpath(*parts)
+    if primary.exists():
+        return primary
+    fallback = get_app_dir().joinpath(*parts)
+    if fallback.exists():
+        return fallback
+    return primary
+
+
 def _legacy_user_cache_dir() -> Path:
     """Return previous OS-level cache directory for one-time migration."""
     if sys.platform == "darwin":

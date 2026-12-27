@@ -18,6 +18,7 @@ from photo_recycle.config import (
     AIRCRAFT_PART_MODEL_FILENAME,
     get_aircraft_part_model_urls,
     get_models_dir,
+    resolve_bundled_resource,
 )
 from photo_recycle.core.ai.ort_provider import create_ort_session
 from photo_recycle.core.ai.saliency import get_saliency_detector
@@ -939,9 +940,26 @@ def _remove_file(path: Path) -> None:
         unlink_safe(path)
 
 
+def get_default_prompt_embeddings_path() -> Path:
+    """
+    Resolve bundled aircraft_prompts_clip_vitb32.npz across source and frozen modes:
+    1. _DEFAULT_PROMPT_EMBEDDINGS_PATH (if file exists)
+    2. resolve_bundled_resource("photo_recycle", "core", "ai", "aircraft_prompts_clip_vitb32.npz")
+    3. Fallback to _DEFAULT_PROMPT_EMBEDDINGS_PATH
+    """
+    if _DEFAULT_PROMPT_EMBEDDINGS_PATH.is_file():
+        return _DEFAULT_PROMPT_EMBEDDINGS_PATH
+    bundled = resolve_bundled_resource(
+        "photo_recycle", "core", "ai", "aircraft_prompts_clip_vitb32.npz"
+    )
+    if bundled.is_file():
+        return bundled
+    return _DEFAULT_PROMPT_EMBEDDINGS_PATH
+
+
 def load_aircraft_prompt_embeddings(path: Path | None = None) -> np.ndarray:
     """Load the bundled 6KB CLIP ViT-B/32 .npz and return L2-normalized float32 shape (1, 6, 512)."""
-    target = path if path is not None else _DEFAULT_PROMPT_EMBEDDINGS_PATH
+    target = path if path is not None else get_default_prompt_embeddings_path()
     with np.load(to_fs_path(target), allow_pickle=False) as data:
         if "embeddings" not in data:
             raise ValueError(f"Missing 'embeddings' key in prompt embeddings file: {target}")

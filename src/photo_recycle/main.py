@@ -9,7 +9,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from photo_recycle import __app_name__, __version__
-from photo_recycle.config import get_app_dir
+from photo_recycle.config import resolve_bundled_resource
 from photo_recycle.ui.main_window import MainWindow
 from photo_recycle.ui.theme import DARK_STYLESHEET, build_dark_palette
 
@@ -17,7 +17,11 @@ from photo_recycle.ui.theme import DARK_STYLESHEET, build_dark_palette
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if "--version" in args or "-V" in args:
-        print(f"{__app_name__} {__version__}")
+        if sys.stdout is not None:
+            try:
+                print(f"{__app_name__} {__version__}", flush=True)
+            except (OSError, ValueError):
+                pass
         return 0
     if sys.platform == "win32":
         try:
@@ -37,9 +41,8 @@ def main(argv: list[str] | None = None) -> int:
         app.setPalette(build_dark_palette())
     app.setStyleSheet(DARK_STYLESHEET)
 
-    assets_dir = get_app_dir() / "assets"
     for icon_name in ("icon.ico", "icon.png"):
-        icon_path = assets_dir / icon_name
+        icon_path = resolve_bundled_resource("assets", icon_name)
         if icon_path.is_file():
             app.setWindowIcon(QIcon(str(icon_path)))
             break
