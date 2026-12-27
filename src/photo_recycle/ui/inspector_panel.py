@@ -77,12 +77,39 @@ def _resize_for_focus_refine(rgb: np.ndarray, max_dim: int = _FOCUS_REFINE_MAX_D
     return cv2.resize(rgb, (new_w, new_h), interpolation=cv2.INTER_AREA)
 
 
+def _qimage_to_rgb_array(image: QImage) -> np.ndarray | None:
+    """Convert a QImage to a contiguous (H, W, 3) uint8 RGB ndarray, respecting bytesPerLine padding."""
+    if image.isNull():
+        return None
+    rgb_img = (
+        image
+        if image.format() == QImage.Format.Format_RGB888
+        else image.convertToFormat(QImage.Format.Format_RGB888)
+    )
+    if rgb_img.isNull():
+        return None
+    w = rgb_img.width()
+    h = rgb_img.height()
+    if w <= 0 or h <= 0:
+        return None
+    bpl = rgb_img.bytesPerLine()
+    row_bytes = w * 3
+    if bpl < row_bytes:
+        return None
+    ptr = rgb_img.constBits()
+    needed = bpl * h
+    if len(ptr) < needed:
+        return None
+    buf = np.frombuffer(ptr, dtype=np.uint8, count=needed)
+    return buf.reshape((h, bpl))[:, :row_bytes].reshape((h, w, 3)).copy()
+
+
 class _FullResSignals(QObject):
     loaded = Signal(int, QImage, float, float, str, bool)  # req_id, image, fx, fy, label, newly_detected
 
 
 class _FullResTask(QRunnable):
-    """Background full-resolution decoder + smart focus detector for 100% focus checking."""
+    """Background full-resolution decoder with optional smart focus refinement."""
 
     def __init__(
         self,
@@ -93,7 +120,7 @@ class _FullResTask(QRunnable):
         shutdown_event: threading.Event,
         is_stale: Callable[[int], bool],
         *,
-        enable_full_res_refine: bool = True,
+        enable_full_res_refine: bool = False,
     ) -> None:
         super().__init__()
         self.req_id = req_id
@@ -112,14 +139,18 @@ class _FullResTask(QRunnable):
             if self.shutdown_event.is_set() or self.is_stale(self.req_id):
                 return
             if self.cached_focus is None:
-                work_rgb = _resize_for_focus_refine(rgb, _FOCUS_REFINE_MAX_DIM)
-                if self.shutdown_event.is_set() or self.is_stale(self.req_id):
-                    return
-                focus_res = detect_smart_focus(work_rgb)
-                if self.shutdown_event.is_set() or self.is_stale(self.req_id):
-                    return
-                fx, fy, label = focus_res.x, focus_res.y, focus_res.label
-                newly_detected = True
+                if self.enable_full_res_refine:
+                    work_rgb = _resize_for_focus_refine(rgb, _FOCUS_REFINE_MAX_DIM)
+                    if self.shutdown_event.is_set() or self.is_stale(self.req_id):
+                        return
+                    focus_res = detect_smart_focus(work_rgb)
+                    if self.shutdown_event.is_set() or self.is_stale(self.req_id):
+                        return
+                    fx, fy, label = focus_res.x, focus_res.y, focus_res.label
+                    newly_detected = True
+                else:
+                    fx, fy, label = 0.5, 0.5, "自动焦点"
+                    newly_detected = False
             else:
                 fx, fy, label = self.cached_focus
                 newly_detected = False
@@ -143,6 +174,98 @@ class _FullResTask(QRunnable):
                 self.signals.loaded.emit(self.req_id, qimg, fx, fy, label or "自动焦点", newly_detected)
         except Exception:
             pass
+
+
+class _FocusRefineSignals(QObject):
+    refined = Signal(int, int, float, float, str, bool)  # req_id, photo_id, fx, fy, label, upgraded
+
+
+class _FocusRefineTask(QRunnable):
+    """On-demand background 2048px smart focus refiner with strict tier-upgrade semantics."""
+
+    def __init__(
+        self,
+        req_id: int,
+        photo_id: int,
+        path: Path,
+        cached_focus: tuple[float, float, str] | None,
+        signals: _FocusRefineSignals,
+        shutdown_event: threading.Event,
+        is_stale: Callable[[int], bool],
+        *,
+        source_image: QImage | None = None,
+    ) -> None:
+        super().__init__()
+        self.req_id = req_id
+        self.photo_id = photo_id
+        self.path = path
+        self.cached_focus = cached_focus
+        self.signals = signals
+        self.shutdown_event = shutdown_event
+        self.is_stale = is_stale
+        self.source_image = source_image
+
+    def run(self) -> None:
+        if self.shutdown_event.is_set() or self.is_stale(self.req_id):
+            return
+        try:
+            rgb: np.ndarray | None = None
+            if self.source_image is not None and not self.source_image.isNull():
+                rgb = _qimage_to_rgb_array(self.source_image)
+            if rgb is None:
+                if self.shutdown_event.is_set() or self.is_stale(self.req_id):
+                    return
+                rgb = decode_full_resolution(self.path)
+            if self.shutdown_event.is_set() or self.is_stale(self.req_id):
+                return
+            work_rgb = _resize_for_focus_refine(rgb, _FOCUS_REFINE_MAX_DIM)
+            if self.shutdown_event.is_set() or self.is_stale(self.req_id):
+                return
+            focus_res = detect_smart_focus(work_rgb)
+            if self.shutdown_event.is_set() or self.is_stale(self.req_id):
+                return
+            new_fx = float(focus_res.x)
+            new_fy = float(focus_res.y)
+            new_label = (focus_res.label or "").strip() or "自动焦点"
+            if self.cached_focus is None:
+                out_fx, out_fy, out_label, upgraded = new_fx, new_fy, new_label, True
+            else:
+                old_fx, old_fy, old_label = self.cached_focus
+                old_label_clean = (old_label or "").strip() or "自动焦点"
+                if _focus_label_tier(new_label) > _focus_label_tier(old_label_clean):
+                    out_fx, out_fy, out_label, upgraded = new_fx, new_fy, new_label, True
+                else:
+                    out_fx, out_fy, out_label, upgraded = float(old_fx), float(old_fy), old_label_clean, False
+            if not self.shutdown_event.is_set() and not self.is_stale(self.req_id):
+                self.signals.refined.emit(
+                    self.req_id,
+                    self.photo_id,
+                    out_fx,
+                    out_fy,
+                    out_label,
+                    upgraded,
+                )
+        except Exception:
+            if not self.shutdown_event.is_set() and not self.is_stale(self.req_id):
+                if self.cached_focus is not None:
+                    old_fx, old_fy, old_label = self.cached_focus
+                    self.signals.refined.emit(
+                        self.req_id,
+                        self.photo_id,
+                        float(old_fx),
+                        float(old_fy),
+                        (old_label or "").strip() or "自动焦点",
+                        False,
+                    )
+                else:
+                    self.signals.refined.emit(
+                        self.req_id,
+                        self.photo_id,
+                        0.5,
+                        0.5,
+                        "自动焦点",
+                        False,
+                    )
 
 
 class LoupeView(QGraphicsView):
@@ -570,6 +693,11 @@ class InspectorPanel(QWidget):
         self._pending_req: tuple[int, Path, tuple[float, float, str] | None] | None = None
         self._full_res_loaded_for_id: int | None = None
         self._full_res_pixmap: QPixmap | None = None
+        self._full_res_image: QImage | None = None
+        self._refine_req_id = 0
+        self._refining_photo_id: int | None = None
+        self._focus_refined_note = False
+        self._focus_upgraded_for_id: int | None = None
         self._auto_focus_norm: tuple[float, float] = (0.5, 0.5)
         self._auto_focus_label: str = "自动焦点"
         self._focus_norm: tuple[float, float] = (0.5, 0.5)
@@ -580,10 +708,12 @@ class InspectorPanel(QWidget):
         self._pool.setMaxThreadCount(2)
         self._signals = _FullResSignals(self)
         self._signals.loaded.connect(self._on_full_res_loaded)
+        self._refine_signals = _FocusRefineSignals(self)
+        self._refine_signals.refined.connect(self._on_focus_refined)
 
         self._full_res_timer = QTimer(self)
         self._full_res_timer.setSingleShot(True)
-        self._full_res_timer.setInterval(120)
+        self._full_res_timer.setInterval(30)
         self._full_res_timer.timeout.connect(self._dispatch_full_res_task)
 
         self._build_ui()
@@ -595,6 +725,9 @@ class InspectorPanel(QWidget):
         self._full_res_timer.stop()
         self._pending_req = None
         self._req_id += 1
+        self._refine_req_id += 1
+        self._refining_photo_id = None
+        self._reset_refine_button(enabled=self._current_record is not None)
         self._pool.clear()
         self._pool.waitForDone(500)
 
@@ -603,7 +736,12 @@ class InspectorPanel(QWidget):
             return
         self._shutdown_event.set()
         self._full_res_timer.stop()
+        self._pending_req = None
+        self._req_id += 1
+        self._refine_req_id += 1
+        self._refining_photo_id = None
         self._signals.blockSignals(True)
+        self._refine_signals.blockSignals(True)
         self._pool.clear()
         self._pool.waitForDone(1500)
 
@@ -663,6 +801,12 @@ class InspectorPanel(QWidget):
         self.btn_reset_focus.setStyleSheet("padding: 2px 8px; font-size: 11px;")
         self.btn_reset_focus.clicked.connect(self._on_reset_focus)
         focus_hdr.addWidget(self.btn_reset_focus)
+
+        self.btn_refine_focus = QPushButton("精修焦点")
+        self.btn_refine_focus.setToolTip("按需运行 2048px 智能焦点精修（严格升档不降档）")
+        self.btn_refine_focus.setStyleSheet("padding: 2px 8px; font-size: 11px;")
+        self.btn_refine_focus.clicked.connect(self.refine_current_focus)
+        focus_hdr.addWidget(self.btn_refine_focus)
         focus_layout.addLayout(focus_hdr)
 
         self.loupe_100 = FocusCropView()
@@ -794,8 +938,16 @@ class InspectorPanel(QWidget):
             self.btn_toggle_info.setChecked(False)
             self._on_toggle_info(False)
 
+    def _reset_refine_button(self, *, enabled: bool) -> None:
+        self.btn_refine_focus.setText("精修焦点")
+        self.btn_refine_focus.setEnabled(enabled)
+
     def _set_empty_state(self) -> None:
         self._full_res_pixmap = None
+        self._full_res_image = None
+        self._refining_photo_id = None
+        self._focus_refined_note = False
+        self._focus_upgraded_for_id = None
         self.loupe.set_pixmap(None)
         self.loupe_100.set_pixmap(None, scale=1.0)
         self.histogram.set_histogram([])
@@ -810,67 +962,14 @@ class InspectorPanel(QWidget):
         self.star_rating.set_interactive(False)
         self._update_compare_button()
         self.btn_reset_focus.setEnabled(False)
+        self._reset_refine_button(enabled=False)
         for btn in (self.btn_zoom_50, self.btn_zoom_100, self.btn_zoom_200):
             btn.setEnabled(False)
         self._sync_zoom_buttons(1.0)
 
-    def show_photo(self, rec: PhotoRecord | None, position: int = 0, total: int = 0) -> None:
-        self._current_record = rec
-        self._full_res_loaded_for_id = None
-        self._full_res_pixmap = None
-        self._user_moved_focus = False
-        self._full_res_timer.stop()
-
-        if rec is None:
-            self._auto_focus_norm = (0.5, 0.5)
-            self._auto_focus_label = "自动焦点"
-            self._focus_norm = (0.5, 0.5)
-            self.lbl_title.setText("未选择照片")
-            self._set_empty_state()
-            return
-
-        if rec.focus_x is not None and rec.focus_y is not None:
-            self._auto_focus_norm = (rec.focus_x, rec.focus_y)
-            self._auto_focus_label = rec.focus_label or "自动焦点"
-            cached_focus: tuple[float, float, str] | None = (
-                rec.focus_x,
-                rec.focus_y,
-                self._auto_focus_label,
-            )
-        else:
-            self._auto_focus_norm = (0.5, 0.5)
-            self._auto_focus_label = "自动焦点"
-            cached_focus = None
-        self._focus_norm = self._auto_focus_norm
-
-        self.btn_keep.setEnabled(True)
-        self.btn_reject.setEnabled(True)
-        self.btn_unreview.setEnabled(True)
-        self.star_rating.set_rating(rec.rating)
-        self.star_rating.set_interactive(True)
-        self._update_compare_button()
-        self.btn_reset_focus.setEnabled(True)
-        for btn in (self.btn_zoom_50, self.btn_zoom_100, self.btn_zoom_200):
-            btn.setEnabled(True)
-
+    def _update_info_texts(self, rec: PhotoRecord, position: int = 0, total: int = 0) -> None:
         pos_prefix = f"[{position}/{total}]  " if position > 0 and total > 0 else ""
         self.lbl_title.setText(f"{pos_prefix}{rec.filename}  [{rec.format_badge}]")
-        self._sync_zoom_buttons(1.0)
-        self.lbl_focus_status.setText("100% 焦点特写 · 正在加载原图…")
-
-        thumb_path = self.thumb_cache.get_thumb_path(rec.thumb_key)
-        if thumb_path is not None:
-            pm = QPixmap(str(thumb_path))
-            self.loupe.set_pixmap(pm)
-            self.loupe_100.set_pixmap(pm, focus_norm=self._focus_norm, scale=1.0)
-        else:
-            self.loupe.set_pixmap(None)
-            self.loupe_100.set_pixmap(None, scale=1.0)
-
-        self._req_id += 1
-        self._pending_req = (self._req_id, Path(rec.path), cached_focus)
-        self._full_res_timer.start()
-
         self.histogram.set_histogram(rec.histogram)
 
         defects = "、".join(rec.defect_labels) if rec.defect_labels else "无明显缺陷"
@@ -926,6 +1025,160 @@ class InspectorPanel(QWidget):
             link_lines.append("联动 XMP: 无")
         self.lbl_links.setText("\n".join(link_lines))
 
+    def refresh_current_record_meta(
+        self,
+        rec: PhotoRecord | None,
+        position: int = 0,
+        total: int = 0,
+    ) -> None:
+        """Update metadata/status/rating text in place without resetting or re-decoding the full-res image."""
+        if rec is None or self._current_record is None or rec.id != self._current_record.id:
+            self.show_photo(rec, position=position, total=total)
+            return
+        self._current_record = rec
+        self.star_rating.set_rating(rec.rating)
+        self._update_compare_button()
+        self._update_info_texts(rec, position=position, total=total)
+
+    def show_photo(self, rec: PhotoRecord | None, position: int = 0, total: int = 0) -> None:
+        self._current_record = rec
+        self._full_res_loaded_for_id = None
+        self._full_res_pixmap = None
+        self._full_res_image = None
+        self._refine_req_id += 1
+        self._refining_photo_id = None
+        self._focus_refined_note = False
+        self._focus_upgraded_for_id = None
+        self._user_moved_focus = False
+        self._full_res_timer.stop()
+
+        if rec is None:
+            self._auto_focus_norm = (0.5, 0.5)
+            self._auto_focus_label = "自动焦点"
+            self._focus_norm = (0.5, 0.5)
+            self.lbl_title.setText("未选择照片")
+            self._set_empty_state()
+            return
+
+        if rec.focus_x is not None and rec.focus_y is not None:
+            self._auto_focus_norm = (rec.focus_x, rec.focus_y)
+            self._auto_focus_label = rec.focus_label or "自动焦点"
+            cached_focus: tuple[float, float, str] | None = (
+                rec.focus_x,
+                rec.focus_y,
+                self._auto_focus_label,
+            )
+        else:
+            self._auto_focus_norm = (0.5, 0.5)
+            self._auto_focus_label = "自动焦点"
+            cached_focus = None
+        self._focus_norm = self._auto_focus_norm
+
+        self.btn_keep.setEnabled(True)
+        self.btn_reject.setEnabled(True)
+        self.btn_unreview.setEnabled(True)
+        self.star_rating.set_rating(rec.rating)
+        self.star_rating.set_interactive(True)
+        self._update_compare_button()
+        self.btn_reset_focus.setEnabled(True)
+        self._reset_refine_button(enabled=True)
+        for btn in (self.btn_zoom_50, self.btn_zoom_100, self.btn_zoom_200):
+            btn.setEnabled(True)
+
+        self._sync_zoom_buttons(1.0)
+        self.lbl_focus_status.setText("100% 焦点特写 · 正在加载原图…")
+
+        thumb_path = self.thumb_cache.get_thumb_path(rec.thumb_key)
+        if thumb_path is not None:
+            pm = QPixmap(str(thumb_path))
+            self.loupe.set_pixmap(pm)
+            self.loupe_100.set_pixmap(pm, focus_norm=self._focus_norm, scale=1.0)
+        else:
+            self.loupe.set_pixmap(None)
+            self.loupe_100.set_pixmap(None, scale=1.0)
+
+        self._req_id += 1
+        self._pending_req = (self._req_id, Path(rec.path), cached_focus)
+        self._full_res_timer.start()
+
+        self._update_info_texts(rec, position=position, total=total)
+
+    def refine_current_focus(self) -> bool:
+        """Trigger on-demand 2048px smart focus refinement for the current photo."""
+        rec = self._current_record
+        if self._shutdown_event.is_set() or rec is None:
+            return False
+        if self._refining_photo_id == rec.id:
+            return False
+
+        cached_focus: tuple[float, float, str] | None
+        if rec.focus_x is not None and rec.focus_y is not None:
+            cached_focus = (rec.focus_x, rec.focus_y, rec.focus_label or "自动焦点")
+        else:
+            cached_focus = None
+
+        source_img: QImage | None = None
+        if self._full_res_loaded_for_id == rec.id:
+            if self._full_res_image is not None and not self._full_res_image.isNull():
+                source_img = self._full_res_image.copy()
+            elif self._full_res_pixmap is not None and not self._full_res_pixmap.isNull():
+                source_img = self._full_res_pixmap.toImage()
+
+        self._refine_req_id += 1
+        refine_req_id = self._refine_req_id
+        self._refining_photo_id = rec.id
+        self._focus_refined_note = False
+        self.btn_refine_focus.setText("精修中…")
+        self.btn_refine_focus.setEnabled(False)
+
+        self._pool.start(
+            _FocusRefineTask(
+                refine_req_id,
+                rec.id,
+                Path(rec.path),
+                cached_focus,
+                self._refine_signals,
+                self._shutdown_event,
+                lambda rid: rid != self._refine_req_id,
+                source_image=source_img,
+            )
+        )
+        return True
+
+    def _on_focus_refined(
+        self,
+        req_id: int,
+        photo_id: int,
+        focus_x: float,
+        focus_y: float,
+        focus_label: str,
+        upgraded: bool,
+    ) -> None:
+        if self._shutdown_event.is_set() or req_id != self._refine_req_id:
+            return
+        cur = self._current_record
+        if cur is None or cur.id != photo_id:
+            return
+        self._refining_photo_id = None
+        self._reset_refine_button(enabled=True)
+        if upgraded:
+            new_label = focus_label or "自动焦点"
+            self._focus_refined_note = False
+            self._focus_upgraded_for_id = cur.id
+            self._auto_focus_norm = (focus_x, focus_y)
+            self._auto_focus_label = new_label
+            self._user_moved_focus = False
+            self._focus_norm = self._auto_focus_norm
+            self.loupe_100.center_on_normalized(focus_x, focus_y)
+            cur.focus_x = focus_x
+            cur.focus_y = focus_y
+            cur.focus_label = new_label
+            self._update_focus_status_label()
+            self.focus_detected.emit(cur.id, focus_x, focus_y, new_label)
+        else:
+            self._focus_refined_note = True
+            self._update_focus_status_label()
+
     def _dispatch_full_res_task(self) -> None:
         if self._shutdown_event.is_set() or self._pending_req is None:
             return
@@ -950,8 +1203,9 @@ class InspectorPanel(QWidget):
             return
         fx, fy = self._focus_norm
         label = "手动定位" if self._user_moved_focus else (self._auto_focus_label or "自动焦点")
+        suffix = " · 已精修" if self._focus_refined_note else ""
         self.lbl_focus_status.setText(
-            f"{pct}% 焦点 · {label} ({int(round(fx * 100))}%, {int(round(fy * 100))}%)"
+            f"{pct}% 焦点 · {label} ({int(round(fx * 100))}%, {int(round(fy * 100))}%){suffix}"
         )
 
     def _on_full_res_loaded(
@@ -966,10 +1220,12 @@ class InspectorPanel(QWidget):
         if self._shutdown_event.is_set() or req_id != self._req_id or self._current_record is None or image.isNull():
             return
         self._full_res_loaded_for_id = self._current_record.id
-        self._auto_focus_norm = (focus_x, focus_y)
-        self._auto_focus_label = focus_label or "自动焦点"
-        if not self._user_moved_focus:
-            self._focus_norm = self._auto_focus_norm
+        self._full_res_image = image
+        if newly_detected or self._focus_upgraded_for_id != self._current_record.id:
+            self._auto_focus_norm = (focus_x, focus_y)
+            self._auto_focus_label = focus_label or "自动焦点"
+            if not self._user_moved_focus:
+                self._focus_norm = self._auto_focus_norm
 
         pm = QPixmap.fromImage(image)
         self._full_res_pixmap = pm

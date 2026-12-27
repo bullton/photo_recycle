@@ -298,7 +298,9 @@ def _decode_raw_opened(
     raw,
     max_dim: int | None,
     full_res: bool,
-    exif: ExifInfo,
+    exif: ExifInfo | None = None,
+    *,
+    path: Path | None = None,
 ) -> tuple[np.ndarray, int, int]:
     raw_sizes = getattr(raw, "sizes", None)
     full_w = int(getattr(raw_sizes, "width", 0) or 0)
@@ -323,7 +325,13 @@ def _decode_raw_opened(
         elif thumb.format == rawpy.ThumbFormat.BITMAP:
             bmp = np.asarray(thumb.data, dtype=np.uint8)
             if bmp.ndim == 3 and max(bmp.shape[0], bmp.shape[1]) >= min_acceptable_preview:
-                bmp = _apply_orientation(bmp, exif.orientation)
+                if exif is not None:
+                    orientation = exif.orientation
+                elif path is not None:
+                    orientation = extract_exif_metadata(path, 0.0).orientation
+                else:
+                    orientation = 1
+                bmp = _apply_orientation(bmp, orientation)
                 if max_dim is not None and max(bmp.shape[0], bmp.shape[1]) > max_dim:
                     with Image.fromarray(bmp, mode="RGB") as img:
                         img.thumbnail((max_dim, max_dim), Image.Resampling.BILINEAR)
@@ -345,22 +353,27 @@ def _decode_raw_opened(
     return rgb, (full_w or w), (full_h or h)
 
 
-def _decode_raw(path: Path, max_dim: int | None, full_res: bool, exif: ExifInfo) -> tuple[np.ndarray, int, int]:
+def _decode_raw(
+    path: Path,
+    max_dim: int | None,
+    full_res: bool,
+    exif: ExifInfo | None = None,
+) -> tuple[np.ndarray, int, int]:
     """Decode RAW using embedded preview first (20-50x faster), safe for Unicode/long paths on Windows."""
     path_str = str(path)
     fs_path = to_fs_path(path)
     if sys.platform == "win32" and (not path_str.isascii() or len(path_str) >= 240):
         with open(fs_path, "rb") as fp:
             with rawpy.imread(fp) as raw:
-                return _decode_raw_opened(raw, max_dim=max_dim, full_res=full_res, exif=exif)
+                return _decode_raw_opened(raw, max_dim=max_dim, full_res=full_res, exif=exif, path=path)
     try:
         with rawpy.imread(fs_path) as raw:
-            return _decode_raw_opened(raw, max_dim=max_dim, full_res=full_res, exif=exif)
+            return _decode_raw_opened(raw, max_dim=max_dim, full_res=full_res, exif=exif, path=path)
     except Exception:
         if sys.platform == "win32":
             with open(fs_path, "rb") as fp:
                 with rawpy.imread(fp) as raw:
-                    return _decode_raw_opened(raw, max_dim=max_dim, full_res=full_res, exif=exif)
+                    return _decode_raw_opened(raw, max_dim=max_dim, full_res=full_res, exif=exif, path=path)
         raise
 
 
@@ -405,8 +418,7 @@ def decode_for_analysis(
 def decode_full_resolution(path: Path) -> np.ndarray:
     """Decode high/full resolution RGB array on demand for 100% focus inspection."""
     if is_raw_file(path):
-        exif = extract_exif_metadata(path, 0.0)
-        rgb, _, _ = _decode_raw(path, max_dim=None, full_res=True, exif=exif)
+        rgb, _, _ = _decode_raw(path, max_dim=None, full_res=True, exif=None)
         return rgb
 
     with Image.open(to_fs_path(path)) as img:

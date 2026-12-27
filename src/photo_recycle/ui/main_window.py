@@ -1324,7 +1324,7 @@ class MainWindow(QMainWindow):
                 self.grid_view.select_single_row(cur_idx.row() + 1)
                 return
         pos, total = self._current_position()
-        self.inspector.show_photo(self._current_record(), position=pos, total=total)
+        self.inspector.refresh_current_record_meta(self._current_record(), position=pos, total=total)
 
     def _on_inspector_mark(self, photo_id: int, status_val: str) -> None:
         status = ReviewStatus(status_val)
@@ -1350,7 +1350,7 @@ class MainWindow(QMainWindow):
         self.filter_bar.update_counts(counts)
         self._update_status_summary(counts, self.model.rowCount())
         pos, total = self._current_position()
-        self.inspector.show_photo(self._current_record(), position=pos, total=total)
+        self.inspector.refresh_current_record_meta(self._current_record(), position=pos, total=total)
 
     def _on_inspector_rating(self, photo_id: int, rating: int) -> None:
         selected = self._selected_photo_ids()
@@ -1459,7 +1459,7 @@ class MainWindow(QMainWindow):
             if cur is not None:
                 if cur.id in model_update_seen:
                     pos, total = self._current_position()
-                    self.inspector.show_photo(cur, position=pos, total=total)
+                    self.inspector.refresh_current_record_meta(cur, position=pos, total=total)
                 elif errors:
                     self.inspector.star_rating.set_rating(cur.rating)
             if self._inspect_dialog is not None:
@@ -1639,7 +1639,7 @@ class MainWindow(QMainWindow):
         cur = self._current_record()
         if cur is not None and cur.id in photo_ids:
             pos, total = self._current_position()
-            self.inspector.show_photo(cur, position=pos, total=total)
+            self.inspector.refresh_current_record_meta(cur, position=pos, total=total)
             self.inspector.set_selection_count(len(self._selected_photo_ids()))
 
     def _on_compare_dialog_closed(self) -> None:
@@ -1720,7 +1720,7 @@ class MainWindow(QMainWindow):
         cur = self._current_record()
         if cur is not None and cur.id == photo_id:
             pos, total = self._current_position()
-            self.inspector.show_photo(cur, position=pos, total=total)
+            self.inspector.refresh_current_record_meta(cur, position=pos, total=total)
 
     def _on_inspect_dialog_navigated(self, photo_id: int) -> None:
         for row, rec in enumerate(self.model.all_records()):

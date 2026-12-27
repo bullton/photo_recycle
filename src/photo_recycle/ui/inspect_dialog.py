@@ -30,6 +30,8 @@ from photo_recycle.ui.inspector_panel import (
     HistogramWidget,
     LoupeView,
     StarRatingWidget,
+    _FocusRefineSignals,
+    _FocusRefineTask,
     _FullResSignals,
     _FullResTask,
 )
@@ -131,6 +133,11 @@ class PhotoInspectDialog(QDialog):
         self._pending_req: tuple[int, Path, tuple[float, float, str] | None] | None = None
         self._full_res_loaded_for_id: int | None = None
         self._full_res_pixmap: QPixmap | None = None
+        self._full_res_image: QImage | None = None
+        self._refine_req_id = 0
+        self._refining_photo_id: int | None = None
+        self._focus_refined_note = False
+        self._focus_upgraded_for_id: int | None = None
         self._auto_focus_norm: tuple[float, float] = (0.5, 0.5)
         self._auto_focus_label: str = "自动焦点"
         self._focus_norm: tuple[float, float] = (0.5, 0.5)
@@ -141,10 +148,12 @@ class PhotoInspectDialog(QDialog):
         self._pool.setMaxThreadCount(2)
         self._signals = _FullResSignals(self)
         self._signals.loaded.connect(self._on_full_res_loaded)
+        self._refine_signals = _FocusRefineSignals(self)
+        self._refine_signals.refined.connect(self._on_focus_refined)
 
         self._full_res_timer = QTimer(self)
         self._full_res_timer.setSingleShot(True)
-        self._full_res_timer.setInterval(60)
+        self._full_res_timer.setInterval(20)
         self._full_res_timer.timeout.connect(self._dispatch_full_res_task)
 
         self.setWindowTitle("独立检视窗口")
@@ -296,6 +305,12 @@ class PhotoInspectDialog(QDialog):
         self.btn_reset_focus.setStyleSheet("padding: 2px 8px; font-size: 11px;")
         self.btn_reset_focus.clicked.connect(self._on_reset_focus)
         f_hdr.addWidget(self.btn_reset_focus)
+
+        self.btn_refine_focus = QPushButton("精修焦点")
+        self.btn_refine_focus.setToolTip("按需运行 2048px 智能焦点精修（严格升档不降档）")
+        self.btn_refine_focus.setStyleSheet("padding: 2px 8px; font-size: 11px;")
+        self.btn_refine_focus.clicked.connect(self.refine_current_focus)
+        f_hdr.addWidget(self.btn_refine_focus)
         f_layout.addLayout(f_hdr)
 
         self.loupe_100 = FocusCropView(self.focus_box)
@@ -715,8 +730,16 @@ class PhotoInspectDialog(QDialog):
         label.setText(text)
         label.setStyleSheet(style)
 
+    def _reset_refine_button(self, *, enabled: bool) -> None:
+        self.btn_refine_focus.setText("精修焦点")
+        self.btn_refine_focus.setEnabled(enabled)
+
     def _set_empty_state(self) -> None:
         self._full_res_pixmap = None
+        self._full_res_image = None
+        self._refining_photo_id = None
+        self._focus_refined_note = False
+        self._focus_upgraded_for_id = None
         self.loupe.set_pixmap(None)
         self.loupe_100.set_pixmap(None, scale=1.0)
         self.histogram.set_histogram([])
@@ -735,6 +758,7 @@ class PhotoInspectDialog(QDialog):
         self.btn_unreview.setEnabled(False)
         self.btn_compare.setEnabled(False)
         self.btn_reset_focus.setEnabled(False)
+        self._reset_refine_button(enabled=False)
         for btn in (self.btn_zoom_50, self.btn_zoom_100, self.btn_zoom_200):
             btn.setEnabled(False)
         self._sync_zoom_buttons(1.0)
@@ -742,6 +766,11 @@ class PhotoInspectDialog(QDialog):
     def _load_photo(self, rec: PhotoRecord) -> None:
         self._full_res_loaded_for_id = None
         self._full_res_pixmap = None
+        self._full_res_image = None
+        self._refine_req_id += 1
+        self._refining_photo_id = None
+        self._focus_refined_note = False
+        self._focus_upgraded_for_id = None
         self._user_moved_focus = False
         self._full_res_timer.stop()
 
@@ -774,6 +803,7 @@ class PhotoInspectDialog(QDialog):
         self.btn_unreview.setEnabled(True)
         self.btn_compare.setEnabled(total >= 2)
         self.btn_reset_focus.setEnabled(True)
+        self._reset_refine_button(enabled=True)
         for btn in (self.btn_zoom_50, self.btn_zoom_100, self.btn_zoom_200):
             btn.setEnabled(True)
 
@@ -952,6 +982,82 @@ class PhotoInspectDialog(QDialog):
             )
         )
 
+    def refine_current_focus(self) -> bool:
+        """Trigger on-demand 2048px smart focus refinement for the currently displayed photo."""
+        cur = self.current_record
+        if self._shutdown_event.is_set() or cur is None:
+            return False
+        if self._refining_photo_id == cur.id:
+            return False
+
+        cached_focus: tuple[float, float, str] | None
+        if cur.focus_x is not None and cur.focus_y is not None:
+            cached_focus = (cur.focus_x, cur.focus_y, cur.focus_label or "自动焦点")
+        else:
+            cached_focus = None
+
+        source_img: QImage | None = None
+        if self._full_res_loaded_for_id == cur.id:
+            if self._full_res_image is not None and not self._full_res_image.isNull():
+                source_img = self._full_res_image.copy()
+            elif self._full_res_pixmap is not None and not self._full_res_pixmap.isNull():
+                source_img = self._full_res_pixmap.toImage()
+
+        self._refine_req_id += 1
+        refine_req_id = self._refine_req_id
+        self._refining_photo_id = cur.id
+        self._focus_refined_note = False
+        self.btn_refine_focus.setText("精修中…")
+        self.btn_refine_focus.setEnabled(False)
+
+        self._pool.start(
+            _FocusRefineTask(
+                refine_req_id,
+                cur.id,
+                Path(cur.path),
+                cached_focus,
+                self._refine_signals,
+                self._shutdown_event,
+                lambda rid: rid != self._refine_req_id,
+                source_image=source_img,
+            )
+        )
+        return True
+
+    def _on_focus_refined(
+        self,
+        req_id: int,
+        photo_id: int,
+        focus_x: float,
+        focus_y: float,
+        focus_label: str,
+        upgraded: bool,
+    ) -> None:
+        if self._shutdown_event.is_set() or req_id != self._refine_req_id:
+            return
+        cur = self.current_record
+        if cur is None or cur.id != photo_id:
+            return
+        self._refining_photo_id = None
+        self._reset_refine_button(enabled=True)
+        if upgraded:
+            new_label = focus_label or "自动焦点"
+            self._focus_refined_note = False
+            self._focus_upgraded_for_id = cur.id
+            self._auto_focus_norm = (focus_x, focus_y)
+            self._auto_focus_label = new_label
+            self._user_moved_focus = False
+            self._focus_norm = self._auto_focus_norm
+            self.loupe_100.center_on_normalized(focus_x, focus_y)
+            cur.focus_x = focus_x
+            cur.focus_y = focus_y
+            cur.focus_label = new_label
+            self._update_focus_status_label()
+            self.focus_detected.emit(cur.id, focus_x, focus_y, new_label)
+        else:
+            self._focus_refined_note = True
+            self._update_focus_status_label()
+
     def _update_focus_status_label(self) -> None:
         pct = int(round(self.loupe_100.current_scale * 100))
         if self._full_res_pixmap is None:
@@ -959,8 +1065,9 @@ class PhotoInspectDialog(QDialog):
             return
         fx, fy = self._focus_norm
         label = "手动定位" if self._user_moved_focus else (self._auto_focus_label or "自动焦点")
+        suffix = " · 已精修" if self._focus_refined_note else ""
         self.lbl_focus_status.setText(
-            f"{pct}% 焦点 · {label} ({int(round(fx * 100))}%, {int(round(fy * 100))}%)"
+            f"{pct}% 焦点 · {label} ({int(round(fx * 100))}%, {int(round(fy * 100))}%){suffix}"
         )
 
     def _on_full_res_loaded(
@@ -976,10 +1083,12 @@ class PhotoInspectDialog(QDialog):
         if self._shutdown_event.is_set() or req_id != self._req_id or cur is None or image.isNull():
             return
         self._full_res_loaded_for_id = cur.id
-        self._auto_focus_norm = (focus_x, focus_y)
-        self._auto_focus_label = focus_label or "自动焦点"
-        if not self._user_moved_focus:
-            self._focus_norm = self._auto_focus_norm
+        self._full_res_image = image
+        if newly_detected or self._focus_upgraded_for_id != cur.id:
+            self._auto_focus_norm = (focus_x, focus_y)
+            self._auto_focus_label = focus_label or "自动焦点"
+            if not self._user_moved_focus:
+                self._focus_norm = self._auto_focus_norm
 
         pm = QPixmap.fromImage(image)
         self._full_res_pixmap = pm
@@ -1033,6 +1142,9 @@ class PhotoInspectDialog(QDialog):
         self._full_res_timer.stop()
         self._pending_req = None
         self._req_id += 1
+        self._refine_req_id += 1
+        self._refining_photo_id = None
+        self._reset_refine_button(enabled=self.current_record is not None)
         self._pool.clear()
         self._pool.waitForDone(500)
 
@@ -1043,7 +1155,10 @@ class PhotoInspectDialog(QDialog):
         self._full_res_timer.stop()
         self._pending_req = None
         self._req_id += 1
+        self._refine_req_id += 1
+        self._refining_photo_id = None
         self._signals.blockSignals(True)
+        self._refine_signals.blockSignals(True)
         self._pool.clear()
         self._pool.waitForDone(1500)
 

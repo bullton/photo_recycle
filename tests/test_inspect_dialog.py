@@ -337,3 +337,223 @@ def test_inspect_dialog_compare_button_switches_to_pk_mode_with_next_photo(
     solo.close()
 
     assert win.close() is True
+
+
+def test_inspect_dialog_default_load_zero_ai_and_manual_refine_sync(
+    qtbot,
+    monkeypatch,
+    db_and_cache: tuple[PhotoDatabase, ThumbCache],
+    tmp_path: Path,
+) -> None:
+    import io
+    import threading
+    import time
+
+    from PIL import Image
+    import photo_recycle.core.decoder as decoder_mod
+    import photo_recycle.core.scanner as scanner_mod
+    import photo_recycle.ui.inspector_panel as inspector_mod
+    from photo_recycle.models.types import ExifInfo, FocusResult
+
+    db, cache = db_and_cache
+    lib = tmp_path / "insp_refine_lib"
+    lib.mkdir()
+    save_rgb_as_jpg(make_sharp_rgb(w=900, h=600, seed=71), lib / "INSP_BIRD_0.jpg")
+    save_rgb_as_jpg(make_sharp_rgb(w=900, h=600, seed=72), lib / "INSP_BIRD_1.jpg")
+
+    monkeypatch.setattr(
+        scanner_mod,
+        "detect_smart_focus",
+        lambda *_args, **_kwargs: FocusResult(x=0.30, y=0.35, label="鸟", source="yolo", confidence=0.80),
+    )
+    PhotoScanner(db, cache, QualityThresholds()).scan_directory(lib, workers_override=2)
+
+    win = MainWindow(db=db, thumb_cache=cache)
+    win.resize(1240, 820)
+    win.show()
+    qtbot.addWidget(win)
+    qtbot.waitUntil(lambda: win.model.rowCount() == 2, timeout=3000)
+
+    r0 = win.model.record_at(0)
+    r1 = win.model.record_at(1)
+    assert r0 is not None and r1 is not None
+    # Make r1 have missing focus (None) to verify default load skips AI even when focus is None
+    r1.focus_x = None
+    r1.focus_y = None
+    r1.focus_label = ""
+    with db._lock:
+        db._conn.execute(
+            "UPDATE photos SET focus_x = NULL, focus_y = NULL, focus_label = '' WHERE id = ?",
+            (r1.id,),
+        )
+        db._conn.commit()
+
+    # AC-1: Opening inspect dialog and stepping through Tier 2 and None focus makes 0 detect_smart_focus calls
+    ai_calls: list[int] = []
+
+    def fail_on_default_load(*_args, **_kwargs):
+        ai_calls.append(1)
+        raise AssertionError("detect_smart_focus must not run on default PhotoInspectDialog load")
+
+    monkeypatch.setattr(inspector_mod, "detect_smart_focus", fail_on_default_load)
+
+    dlg = win.open_photo_inspect(0)
+    assert isinstance(dlg, PhotoInspectDialog)
+    qtbot.addWidget(dlg)
+    qtbot.waitUntil(lambda: dlg._full_res_loaded_for_id == r0.id, timeout=5000)
+    assert "100% 焦点 · 鸟" in dlg.lbl_focus_status.text()
+    assert dlg.btn_refine_focus.isEnabled() is True
+    assert dlg.btn_refine_focus.text() == "精修焦点"
+
+    assert dlg.next_photo() is True
+    qtbot.waitUntil(lambda: dlg._full_res_loaded_for_id == r1.id, timeout=5000)
+    assert "100% 焦点 · 自动焦点" in dlg.lbl_focus_status.text()
+    assert ai_calls == []
+
+    # Back to r0 (Tier 2 "鸟") -> manual refine upgrades to Tier 3 "鸟眼" & syncs MainWindow + DB (AC-3)
+    assert dlg.prev_photo() is True
+    qtbot.waitUntil(lambda: dlg._full_res_loaded_for_id == r0.id, timeout=5000)
+
+    emitted: list[tuple[int, float, float, str]] = []
+    dlg.focus_detected.connect(lambda pid, fx, fy, lbl: emitted.append((pid, fx, fy, lbl)))
+    monkeypatch.setattr(
+        inspector_mod,
+        "detect_smart_focus",
+        lambda *_args, **_kwargs: FocusResult(x=0.44, y=0.22, label="鸟眼", source="bird_eye_onnx", confidence=0.94),
+    )
+    qtbot.mouseClick(dlg.btn_refine_focus, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(
+        lambda: dlg._refining_photo_id is None and dlg.btn_refine_focus.isEnabled(),
+        timeout=5000,
+    )
+
+    assert "100% 焦点 · 鸟眼" in dlg.lbl_focus_status.text()
+    assert abs(dlg.loupe_100.focus_norm[0] - 0.44) < 0.08
+    assert abs(dlg.loupe_100.focus_norm[1] - 0.22) < 0.08
+    assert emitted == [(r0.id, 0.44, 0.22, "鸟眼")]
+    db_rec = db.get_photos_by_ids([r0.id])[0]
+    assert db_rec.focus_label == "鸟眼"
+    assert abs((db_rec.focus_x or 0.0) - 0.44) < 1e-4
+    assert win.model.record_at(0).focus_label == "鸟眼"
+
+    # Lower-tier result on already-upgraded "鸟眼" keeps original focus & does NOT emit
+    emitted.clear()
+    monkeypatch.setattr(
+        inspector_mod,
+        "detect_smart_focus",
+        lambda *_args, **_kwargs: FocusResult(x=0.10, y=0.90, label="中心", source="fallback", confidence=0.3),
+    )
+    assert dlg.refine_current_focus() is True
+    qtbot.waitUntil(
+        lambda: dlg._refining_photo_id is None and dlg.btn_refine_focus.isEnabled(),
+        timeout=5000,
+    )
+    assert "100% 焦点 · 鸟眼" in dlg.lbl_focus_status.text()
+    assert "已精修" in dlg.lbl_focus_status.text()
+    assert emitted == []
+    assert db.get_photos_by_ids([r0.id])[0].focus_label == "鸟眼"
+
+    # Edge case: switching photo while refine is in-flight discards stale result & restores button
+    gate = threading.Event()
+
+    def slow_refine(*_args, **_kwargs):
+        gate.wait(timeout=2.0)
+        return FocusResult(x=0.90, y=0.90, label="鸟眼", source="late", confidence=0.99)
+
+    monkeypatch.setattr(inspector_mod, "detect_smart_focus", slow_refine)
+    emitted.clear()
+    assert dlg.refine_current_focus() is True
+    assert dlg.btn_refine_focus.isEnabled() is False
+    assert dlg.btn_refine_focus.text() == "精修中…"
+    assert dlg.next_photo() is True
+    assert dlg.btn_refine_focus.isEnabled() is True
+    assert dlg.btn_refine_focus.text() == "精修焦点"
+    gate.set()
+    time.sleep(0.05)
+    qtbot.waitUntil(lambda: dlg._full_res_loaded_for_id == r1.id, timeout=5000)
+    assert emitted == []
+    assert dlg.current_record.id == r1.id
+
+    dlg.close()
+
+    # AC-4: Marking P/X/U and rating in MainWindow updates text/stars with 0 _dispatch_full_res_task calls
+    win.chk_auto_advance.setChecked(False)
+    win.grid_view.select_single_row(0)
+    qtbot.waitUntil(lambda: win.inspector._full_res_pixmap is not None, timeout=5000)
+    orig_pixmap = win.inspector._full_res_pixmap
+
+    with patch.object(
+        win.inspector,
+        "_dispatch_full_res_task",
+        wraps=win.inspector._dispatch_full_res_task,
+    ) as spy_dispatch:
+        win._mark_selected(ReviewStatus.KEEP)
+        assert "已保留" in win.inspector.lbl_quality.text()
+        win._mark_selected(ReviewStatus.REJECT)
+        assert "已标待删" in win.inspector.lbl_quality.text()
+        win._mark_selected(ReviewStatus.UNREVIEWED)
+        assert "未审阅" in win.inspector.lbl_quality.text()
+        win._on_inspector_mark(r0.id, str(ReviewStatus.KEEP))
+        assert "已保留" in win.inspector.lbl_quality.text()
+        win._on_set_rating_ui([r0.id], 4)
+        assert win.inspector.star_rating.rating() == 4
+        assert "(4星)" in win.inspector.lbl_quality.text()
+        assert spy_dispatch.call_count == 0
+        assert win.inspector._full_res_pixmap is orig_pixmap
+
+    # AC-5: decode_full_resolution on RAW with JPEG embedded thumb skips extract_exif_metadata
+    buf = io.BytesIO()
+    Image.new("RGB", (2600, 1800), (120, 140, 160)).save(buf, format="JPEG")
+    jpeg_bytes = buf.getvalue()
+
+    class _FakeThumb:
+        def __init__(self, fmt, data):
+            self.format = fmt
+            self.data = data
+
+    class _FakeRaw:
+        def __init__(self, fmt, data):
+            self._thumb = _FakeThumb(fmt, data)
+            self.sizes = type("Sizes", (), {"width": 2600, "height": 1800})()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def extract_thumb(self):
+            return self._thumb
+
+    exif_calls: list[Path] = []
+
+    def spy_extract_exif(path: Path, mtime: float, sidecars=None):
+        exif_calls.append(path)
+        return ExifInfo(capture_ts=0.0, orientation=1)
+
+    monkeypatch.setattr(decoder_mod, "is_raw_file", lambda _p: True)
+    monkeypatch.setattr(decoder_mod, "extract_exif_metadata", spy_extract_exif)
+    monkeypatch.setattr(
+        decoder_mod.rawpy,
+        "imread",
+        lambda _src: _FakeRaw(decoder_mod.rawpy.ThumbFormat.JPEG, jpeg_bytes),
+    )
+
+    arr_jpeg = decoder_mod.decode_full_resolution(tmp_path / "dummy.arw")
+    assert arr_jpeg.shape == (1800, 2600, 3)
+    assert exif_calls == []
+
+    # BITMAP thumb lazily reads EXIF orientation once
+    import numpy as np
+
+    bmp_arr = np.zeros((1800, 2600, 3), dtype=np.uint8)
+    monkeypatch.setattr(
+        decoder_mod.rawpy,
+        "imread",
+        lambda _src: _FakeRaw(decoder_mod.rawpy.ThumbFormat.BITMAP, bmp_arr),
+    )
+    arr_bmp = decoder_mod.decode_full_resolution(tmp_path / "dummy_bmp.arw")
+    assert arr_bmp.shape == (1800, 2600, 3)
+    assert len(exif_calls) == 1
+
+    assert win.close() is True
