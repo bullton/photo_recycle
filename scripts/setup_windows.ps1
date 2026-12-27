@@ -20,12 +20,22 @@ try {
         exit 1
     }
 
-    Write-Host "Syncing environment with uv (Python 3.12)..."
-    uv sync --python 3.12
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-    if ($Gpu -ne "cpu") {
-        Write-Host "Note: GPU optional dependencies ('$Gpu') will be enabled in M3 (W3-1). Base CPU sync was performed."
+    if ($Gpu -eq "dml") {
+        Write-Host "Syncing environment with uv (Python 3.12, DirectML GPU backend)..."
+        Write-Host "Note: onnxruntime, onnxruntime-directml, and onnxruntime-gpu are mutually exclusive; installing win-dml."
+        uv sync --python 3.12 --extra win-dml
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+    elseif ($Gpu -eq "cuda") {
+        Write-Host "Syncing environment with uv (Python 3.12, CUDA GPU backend)..."
+        Write-Host "Note: onnxruntime, onnxruntime-directml, and onnxruntime-gpu are mutually exclusive; installing win-cuda."
+        uv sync --python 3.12 --extra win-cuda
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+    else {
+        Write-Host "Syncing environment with uv (Python 3.12, CPU backend)..."
+        uv sync --python 3.12
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
 
     if ($WithYolo) {

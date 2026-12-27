@@ -77,24 +77,24 @@ M5 (打包发布与文档 — P2)
 
 ### 总进度追踪表
 
-| Task ID | 里程碑 | 优先级 | 任务标题 | 依赖 | 状态 | 验收命令（简写） |
+| Task ID | 里程碑 | 优先级 | 任务标题 | 依赖 | 状态 | Story ID / 验收说明 |
 | :--- | :---: | :---: | :--- | :---: | :---: | :--- |
-| `W0-1` | M0 | P0 | 修复跨平台卷检测 Bug 并打通 Windows 全量 pytest 基线 | 无 | `[ ]` | `pytest -v` |
-| `W0-2` | M0 | P1 | 新增 Windows 开发环境初始化与启动脚本 | `W0-1` | `[ ]` | `setup_windows.ps1` |
-| `W1-1` | M1 | P0 | 新增 Windows 路径规范化、长路径与安全文件操作工具 `win_fs.py` | `W0-1` | `[ ]` | `pytest tests/test_win_fs.py -v` |
-| `W1-2` | M1 | P0 | 增强 Windows 卷检测（可移动盘/真实FS）与系统目录忽略规则 | `W1-1` | `[ ]` | `pytest tests/test_windows_compat.py tests/test_formats_and_delete.py -v` |
-| `W1-3` | M1 | P0 | 接入长路径与 WinError 32/5 重试到删除/缓存/解码/便携索引 | `W1-1` | `[ ]` | `pytest tests/test_formats_and_delete.py tests/test_portable_storage.py tests/test_windows_compat.py -v` |
-| `W1-4` | M1 | P0 | 修复 `config.py` 只读目录降级与数据库/便携索引路径大小写边界 | `W1-1` | `[ ]` | `pytest tests/test_portable_storage.py tests/test_folder_browser.py tests/test_windows_compat.py -v` |
-| `W2-1` | M2 | P0 | 新增 Windows 原生适配层 `win_native.py`（深色标题栏/资源管理器定位/平台文案） | `W0-1` | `[ ]` | `pytest tests/test_win_ui.py -v` |
-| `W2-2` | M2 | P0 | 切换 `Fusion` 深色风格、补全 Windows QSS 与按平台优化字体栈 | `W2-1` | `[ ]` | `pytest tests/test_ui_model.py tests/test_win_ui.py -v` |
-| `W2-3` | M2 | P0 | 修复 Windows 96 DPI 卡片字体溢出、Emoji 兼容与平台快捷键/术语统一 | `W2-1` | `[ ]` | `pytest tests/test_ui_model.py tests/test_compare_dialog.py tests/test_win_ui.py -v` |
-| `W2-4` | M2 | P1 | Windows 桌面集成（右键定位资源管理器/复制路径/拖放文件夹/清理前释放预览句柄） | `W2-1`, `W1-3` | `[ ]` | `pytest tests/test_folder_browser.py tests/test_multiselect.py tests/test_win_ui.py -v` |
-| `W3-1` | M3 | P1 | ONNX Runtime Windows GPU（CUDA/DirectML）自动路由与中文路径安全加载 | `W1-1` | `[ ]` | `pytest tests/test_focus_detector.py tests/test_ort_provider.py -v` |
-| `W3-2` | M3 | P1 | YOLO 模型下载加固（超时/镜像回退）与 UI 模型状态/一键下载入口 | `W3-1` | `[ ]` | `pytest tests/test_focus_detector.py tests/test_ort_provider.py -v` |
-| `W4-1` | M4 | P1 | 抽象 `core/ai/base.py` 统一 `AIBackend` 接口并无损迁移 Apple Vision | `W3-1` | `[ ]` | `pytest tests/test_vision_and_cv.py tests/test_focus_detector.py -v` |
-| `W4-2` | M4 | P1 | 实现 Windows 跨平台人脸/闭眼/人眼焦点后端 `onnx_face.py` 与 UI 切换 | `W4-1` | `[ ]` | `pytest tests/test_onnx_face.py tests/test_vision_and_cv.py tests/test_focus_detector.py -v` |
-| `W5-1` | M5 | P2 | 应用图标资源、PyInstaller `--onedir` 打包规范与一键构建脚本 | `W2-2`, `W3-1` | `[ ]` | `scripts/build_windows.ps1` |
-| `W5-2` | M5 | P2 | Windows 端到端回归测试补齐与 `README.md` Windows 完整文档 | 全部 | `[ ]` | `pytest -v` |
+| `W0-1` | M0 | P0 | 修复跨平台卷检测 Bug 并打通 Windows 全量 pytest 基线 | 无 | `[x]` | `US-01`（`pytest -v`） |
+| `W0-2` | M0 | P1 | 新增 Windows 开发环境初始化与启动脚本 | `W0-1` | `[x]` | `US-02`（`setup_windows.ps1`） |
+| `W1-1` | M1 | P0 | 新增 Windows 路径规范化、长路径与安全文件操作工具 `win_fs.py` | `W0-1` | `[x]` | `US-03`（`pytest tests/test_win_fs.py -v`） |
+| `W1-2` | M1 | P0 | 增强 Windows 卷检测（可移动盘/真实FS）与系统目录忽略规则 | `W1-1` | `[x]` | `US-04`（`pytest tests/test_windows_compat.py tests/test_formats_and_delete.py -v`） |
+| `W1-3` | M1 | P0 | 接入长路径与 WinError 32/5 重试到删除/缓存/解码/便携索引 | `W1-1` | `[x]` | `US-05`（`pytest tests/test_formats_and_delete.py tests/test_portable_storage.py tests/test_windows_compat.py -v`） |
+| `W1-4` | M1 | P0 | 修复 `config.py` 只读目录降级与数据库/便携索引路径大小写边界 | `W1-1` | `[x]` | `US-06`（`pytest tests/test_portable_storage.py tests/test_folder_browser.py tests/test_windows_compat.py -v`） |
+| `W2-1` | M2 | P0 | 新增 Windows 原生适配层 `win_native.py`（深色标题栏/资源管理器定位/平台文案） | `W0-1` | `[x]` | `US-07`（`pytest tests/test_win_ui.py -v`） |
+| `W2-2` | M2 | P0 | 切换 `Fusion` 深色风格、补全 Windows QSS 与按平台优化字体栈 | `W2-1` | `[x]` | `US-08`（`pytest tests/test_ui_model.py tests/test_win_ui.py -v`） |
+| `W2-3` | M2 | P0 | 修复 Windows 96 DPI 卡片字体溢出、Emoji 兼容与平台快捷键/术语统一 | `W2-1` | `[x]` | `US-09`（`pytest tests/test_ui_model.py tests/test_compare_dialog.py tests/test_win_ui.py -v`） |
+| `W2-4` | M2 | P1 | Windows 桌面集成（右键定位资源管理器/复制路径/拖放文件夹/清理前释放预览句柄） | `W2-1`, `W1-3` | `[x]` | `US-10`（`pytest tests/test_folder_browser.py tests/test_multiselect.py tests/test_win_ui.py -v`） |
+| `W3-1` | M3 | P1 | ONNX Runtime Windows GPU（CUDA/DirectML）自动路由与中文路径安全加载 | `W1-1` | `[x]` | `US-11`（`pytest tests/test_focus_detector.py tests/test_ort_provider.py -v`） |
+| `W3-2` | M3 | P1 | YOLO 模型下载加固（超时/镜像回退）与 UI 模型状态/一键下载入口 | `W3-1` | `[x]` | `US-12`（`pytest tests/test_focus_detector.py tests/test_ort_provider.py -v`） |
+| `W4-1` | M4 | P1 | 抽象 `core/ai/base.py` 统一 `AIBackend` 接口并无损迁移 Apple Vision | `W3-1` | `[x]` | `US-13`（`pytest tests/test_vision_and_cv.py tests/test_focus_detector.py -v`） |
+| `W4-2` | M4 | P1 | 实现 Windows 跨平台人脸/闭眼/人眼焦点后端 `onnx_face.py` 与 UI 切换 | `W4-1` | `[x]` | `US-14`（`pytest tests/test_onnx_face.py tests/test_vision_and_cv.py tests/test_focus_detector.py -v`） |
+| `W5-1` | M5 | P2 | 应用图标资源、PyInstaller `--onedir` 打包规范与一键构建脚本 | `W2-2`, `W3-1` | `[x]` | `US-31`（PyInstaller 6.x `--onedir`，`_internal`/`_MEIPASS` 资源寻址，`-OrtBackend cpu\|dml`，零 `.onnx` 内置；`scripts/build_windows.ps1`） |
+| `W5-2` | M5 | P2 | Windows 端到端回归测试补齐与 `README.md` Windows 完整文档 | 全部 | `[x]` | `US-32`（`README.md`、`setup_windows.ps1`、`WINDOWS_ADAPTATION_PLAN.md` 收尾 + `uv run --no-sync --python 3.12 pytest -v`） |
 
 ---
 

@@ -94,7 +94,33 @@ uv sync --python 3.12 --extra win-dml
 uv sync --python 3.12 --extra win-cuda
 ```
 
-可通过环境变量 `PHOTO_RECYCLE_ORT_PROVIDER=cpu`（或 `dml` / `cuda`）手动指定推理后端。
+可通过环境变量 `PHOTO_RECYCLE_ORT_PROVIDER=cpu`（或 `dml` / `cuda`）手动指定推理后端；在国内或代理环境下可通过 `PHOTO_RECYCLE_HF_ENDPOINT` 自定义 HuggingFace 下载镜像端点（如 `https://hf-mirror.com`）。
+
+</details>
+
+<details>
+<summary><strong>Windows 便携包构建与运行说明（PyInstaller `--onedir`）</strong></summary>
+
+使用仓库内置的一键构建脚本生成免 Python 环境的 Windows 便携目录与 ZIP 压缩包：
+
+```powershell
+# 默认 CPU 便携包
+powershell -ExecutionPolicy Bypass -File scripts/build_windows.ps1
+
+# DirectML GPU 便携包（AMD / Intel / NVIDIA DX12 显卡，隔离 venv 构建）
+powershell -ExecutionPolicy Bypass -File scripts/build_windows.ps1 -OrtBackend dml
+```
+
+- **输出产物**：
+  - 可执行目录：`dist\PhotoRecycle\PhotoRecycle.exe`（`--onedir` 模式，无黑框控制台，启动快、低误报）
+  - CPU 便携包：`dist\PhotoRecycle-v0.3.1-win64-portable.zip`
+  - DirectML 便携包：`dist\PhotoRecycle-v0.3.1-win64-dml-portable.zip`
+- **便携数据目录与只读降级**：
+  - 运行期缓存（SQLite 数据库、缩略图缓存、已下载模型）默认保存在 `PhotoRecycle.exe` 同级的 `data\` 目录。
+  - 若将便携包放在只读目录（例如 `C:\Program Files\PhotoRecycle\` 且无管理员权限），程序会自动优雅降级到 `%LOCALAPPDATA%\PhotoRecycle\data`。
+  - 可通过环境变量 `PHOTO_RECYCLE_CACHE_DIR` 与 `PHOTO_RECYCLE_MODEL_DIR` 显式覆盖缓存与模型目录。
+- **零内置模型权重**：便携包仅内置 6KB 航空 CLIP 提示词向量与图标资源，**所有 `.onnx` 模型均不打入便携 ZIP**，需要时在界面「设置与阈值」中按需一键下载。
+- **SMB / NAS 与可移动介质安全策略**：同时支持 UNC 路径（`\\NAS\Photos`）与映射网络盘（`Z:\`），扫描时自动限流；检测到 SMB 网络卷或可移动介质（SD 卡 / U 盘）时自动禁用系统回收站，推荐使用默认同卷隔离区 `_PhotoRecycle_Trash` 以防误删。
 
 </details>
 
@@ -123,8 +149,11 @@ PhotoRecycle 采用 4 级级联焦点识别与多维度画质评分（分块 Top
 | :---: | :--- | :--- | :--- | :--- |
 | **1** | **人像 / 人眼 / 闭眼** | Apple Vision（Neural Engine） | YuNet ONNX（~230 KB，支持一键下载） | 优先对准瞳孔；检测多人闭眼与面部失焦 |
 | **2** | **鸟眼 / 常见动物眼** | CUB-200 鸟眼 / RTMPose AP-10K ONNX | CUB-200 鸟眼 / RTMPose AP-10K ONNX | 结合主体检测框精定位鸟类与猫狗等动物眼部 |
-| **3** | **通用主体检测** | YOLOv8n ONNX（COCO 80 类） | YOLOv8n ONNX（COCO 80 类） | 覆盖飞鸟、飞机、汽车、宠物等主体 + 框内合焦平面精修；飞机额外支持机头 / 座舱 / 垂尾等部位级合焦 |
+| **3** | **通用主体检测与航空部位** | YOLO 三档 ONNX（`YOLOv8n` / `YOLO11s` / `YOLO11m`） | YOLO 三档 ONNX（`YOLOv8n` / `YOLO11s` / `YOLO11m`） | COCO 80 类主体 + Tenengrad 合焦锐度加权排序；飞机支持方案 A（轮廓掩码与姿态几何）+ 方案 B（`YOLO-World-s` ~49 MB 按需下载 + 内置 6 KB CLIP 文本向量）锁定机头、座舱、舷窗、机身文字、尾喷口、垂尾等部位 |
+| **3.5** | **通用物体深度前景分割** | `U²-Net-P` ONNX（~4.4 MB，支持一键下载） | `U²-Net-P` ONNX（~4.4 MB，支持一键下载） | 针对花卉、美食、手办、昆虫等非 COCO 物体在前景轮廓像素内精准合焦（未下载时降级 OpenCV 显著性） |
 | **4** | **兜底合焦定位** | OpenCV 分块拉普拉斯锐度峰值 | OpenCV 分块拉普拉斯锐度峰值 | 离线或无模型时零依赖兜底，永不阻塞启动 |
+
+> **说明**：所有 `.onnx` 模型权重均按需下载至本地模型目录（`data/models/` 或 `PHOTO_RECYCLE_MODEL_DIR`），**不内置于 Windows 便携 ZIP 包中**；2048px 原图二次精修会在检查器与独立检视窗中自动升级粗粒度标签（如「鸟」→「鸟眼」、「飞机」→「座舱」）。
 
 ## 常见设置与进阶用法
 

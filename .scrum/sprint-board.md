@@ -1,6 +1,6 @@
 # PhotoRecycle Sprint 任务看板（Sprint Board）
 
-> **当前阶段**：**Sprint 6（M5 Windows 便携打包与文档收尾）** 串行推进中：`US-31`（`PO Acceptance`）──▶ `US-32`（`Spec Ready`）
+> **当前阶段**：**Sprint 6（M5 Windows 便携打包与文档收尾）** 全部 2 项已完成独立 QA 并停在里程碑 **Gate 4**：`US-31`（`c68dece`）──▶ `US-32`（`PO Acceptance`）
 > **参考规划文档**：[V0_3_0_PLAN.md](../docs/V0_3_0_PLAN.md)（v0.3.0 总规划）、[WINDOWS_ADAPTATION_PLAN.md](../docs/WINDOWS_ADAPTATION_PLAN.md)（M0–M4 已完成）、[PRODUCT_ROADMAP.md](../docs/PRODUCT_ROADMAP.md)  
 > **流程规范真相源**：[rules.md](rules.md)
 
@@ -166,7 +166,7 @@ US-27 (方案 A: 轮廓掩码 + PCA 姿态 + 部位特征 + Tier 3) ──▶ US
 | Story ID | 标题 | 优先级 | 负责角色 | 状态 | 返工次数 | Spec | Review | 备注 |
 | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
 | `US-31` | Windows PyInstaller `--onedir` 打包规范、frozen 资源路径修复与一键构建脚本 | P1 | PO (auto-committed) | `PO Acceptance` | 0 | [US-31.md](specs/US-31.md) | [REV-31.md](reviews/REV-31.md) | 对应 `W5-1`（方案 A）；6 文件；第 1 轮 QA `PASS`（`20 passed` + 实机产出 `138.89 MB` 便携 ZIP，0 Blocker/0 Major），已本地 `auto-committed` 待 Gate 4 |
-| `US-32` | 完善 Windows 打包发布文档、环境脚本收尾与全量回归核验 | P2 | Developer (Approved) | `Spec Ready` | 0 | [US-32.md](specs/US-32.md) | - | 对应 `W5-2`；依赖：`US-31`；3 文件；Gate 1 已确认；更新 `README.md`、`setup_windows.ps1` 与 `WINDOWS_ADAPTATION_PLAN.md` 进度表 |
+| `US-32` | 完善 Windows 打包发布文档、环境脚本收尾与全量回归核验 | P2 | PO (auto-committed) | `PO Acceptance` | 0 | [US-32.md](specs/US-32.md) | [REV-32.md](reviews/REV-32.md) | 对应 `W5-2`；3 文件；第 1 轮 QA `PASS`（AST 0 错 + 全量 `157 passed`，仅 `test_win_ui` 2 项既有/剪贴板环境无关失败），已本地 `auto-committed` 待 Gate 4 |
 
 ### Sprint 6（M5）严格串行执行依赖链
 ```text
@@ -218,6 +218,7 @@ US-31 (W5-1: frozen 路径修复 + PyInstaller .spec + build_windows.ps1) ──
 | 2026-12-26 | **QA 复核（发布后缺陷修复）** | `US-30` | 第 1 轮独立审查 `PASS`（[REV-30.md](reviews/REV-30.md)，验收 `27 passed`；真机 CPU provider 推理正常、无 ORT 报错）；全量 `151 passed, 3 failed`，3 项失败经 stash 基线复跑确认与本 Story 无关。 | ✅ 已关闭 |
 | 2026-12-27 | **Gate 4（验收关闭）** | `US-30` | PO 已实机验收关闭，macOS CoreML 推理报错问题闭环。 | ✅ 已关闭 |
 | 2026-12-27 | **Gate 1（Sprint 6 / M5）** | `US-31`, `US-32` | PO 已确认 `US-31.md` 与 `US-32.md`（方案 A：Windows `--onedir` 便携包 + `-OrtBackend cpu\|dml` 开关，macOS 后续在 Mac 端单独打包），批准交由 `/teamwork` 严格串行推进 `US-31 → US-32`。 | ✅ 已关闭 |
+| 2026-12-27 | **Gate 4（Sprint 6 / M5 里程碑）** | `US-31`, `US-32` | `US-31`（[REV-31.md](reviews/REV-31.md): `PASS`，`20 passed` + 实机产出 `138.89 MB` 便携 ZIP、`--version` 冒烟通过、零 `.onnx`）与 `US-32`（[REV-32.md](reviews/REV-32.md): `PASS`，AST 0 错 + 全量 `157 passed`，`uv.lock` 零变更）均一次通过独立 QA 并完成 2 次独立本地 commit（未 push），停在里程碑 Gate 4 等待 PO 真机冒烟验收。 | ⏸️ 等待 PO 验收 |
 
 ---
 
@@ -238,6 +239,6 @@ US-31 (W5-1: frozen 路径修复 + PyInstaller .spec + build_windows.ps1) ──
 - **Sprint 5（v0.3.1 航空摄影飞机焦点深度优化：`US-27`~`US-29`，P0/P1）**：✅ 已完成（全部 `Done`，PO 实机验收通过）
 - **US-30（macOS CoreML 飞机部位推理报错修复，P1）**：✅ 已完成（`Done`，PO 实机验收通过）
 - **已知问题（Mac 端待复现）**：`REV-18` 记录的 `test_scanner_db` / `test_rating` 各 1 项在 Windows 端实测通过（`2 passed`），保留给 Mac 端单独复现；另 `test_win_ui::test_dark_palette_and_fusion_style_applied` 在 macOS 会话下既有失败（stash 基线可复现），待独立排查
-- **M5（Windows 便携打包与文档，Sprint 6：`US-31`~`US-32`，P1/P2）**：🚀 Gate 1 已确认，交由 `/teamwork` 串行实施
+- **M5（Windows 便携打包与文档，Sprint 6：`US-31`~`US-32`，P1/P2）**：⏸️ 全部 `PO Acceptance`（`REV-31`/`REV-32` 均一次 `PASS`，停在里程碑 Gate 4 待 PO 真机冒烟与验收关闭）
 - **macOS 打包（`.app`/`.dmg`）**：📋 待后续在 Mac 机上单独规划执行
 - **v0.4.0+ 延展候选**：轻量 MegaDetector v6（<60MB ONNX）生态全物种召回、相机 MakerNote 原生 AF 点解析
