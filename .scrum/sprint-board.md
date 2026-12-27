@@ -1,6 +1,6 @@
 # PhotoRecycle Sprint 任务看板（Sprint Board）
 
-> **当前阶段**：`v0.3.1`（Sprint 5 航空摄影飞机焦点优化 `US-27`~`US-29` + 发布后 CoreML 修复 `US-30`）已全部 PO 验收关闭；待 PO 拍板打包范围后启动 M5 打包规划（`US-31` 起）
+> **当前阶段**：**Sprint 6（M5 Windows 便携打包与文档收尾：`US-31`~`US-32`）** 已通过 **Gate 1**，待新窗口 `/teamwork` 严格串行执行 `US-31 → US-32` 并实机产出 Windows 便携包（`dist/PhotoRecycle-v0.3.1-win64-portable.zip`）
 > **参考规划文档**：[V0_3_0_PLAN.md](../docs/V0_3_0_PLAN.md)（v0.3.0 总规划）、[WINDOWS_ADAPTATION_PLAN.md](../docs/WINDOWS_ADAPTATION_PLAN.md)（M0–M4 已完成）、[PRODUCT_ROADMAP.md](../docs/PRODUCT_ROADMAP.md)  
 > **流程规范真相源**：[rules.md](rules.md)
 
@@ -161,6 +161,20 @@ US-27 (方案 A: 轮廓掩码 + PCA 姿态 + 部位特征 + Tier 3) ──▶ US
 
 ---
 
+## 二（续9）、Sprint 6 任务表（M5 Windows 便携打包与文档收尾）
+
+| Story ID | 标题 | 优先级 | 负责角色 | 状态 | 返工次数 | Spec | Review | 备注 |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| `US-31` | Windows PyInstaller `--onedir` 打包规范、frozen 资源路径修复与一键构建脚本 | P1 | Developer (Approved) | `Spec Ready` | 0 | [US-31.md](specs/US-31.md) | - | 对应 `W5-1`（方案 A）；6 文件；Gate 1 已确认，无 Gate 2 变更；含 `_internal` / `_MEIPASS` 修复、`aircraft_prompts_clip_vitb32.npz` 内置、`assets/icon.ico` 复用、`-OrtBackend cpu\|dml` 开关与自动产物自检 |
+| `US-32` | 完善 Windows 打包发布文档、环境脚本收尾与全量回归核验 | P2 | Developer (Approved) | `Spec Ready` | 0 | [US-32.md](specs/US-32.md) | - | 对应 `W5-2`；依赖：`US-31`；3 文件；Gate 1 已确认；更新 `README.md`、`setup_windows.ps1` 与 `WINDOWS_ADAPTATION_PLAN.md` 进度表 |
+
+### Sprint 6（M5）严格串行执行依赖链
+```text
+US-31 (W5-1: frozen 路径修复 + PyInstaller .spec + build_windows.ps1) ──▶ US-32 (W5-2: README/脚本收尾 + 全量回归)
+```
+
+---
+
 ## 三、阻塞项与停顿门记录（Blockers & Stop Gates）
 
 | 日期 | 门禁 / 阻塞编号 | 关联 Story | 描述 | 状态 |
@@ -203,6 +217,7 @@ US-27 (方案 A: 轮廓掩码 + PCA 姿态 + 部位特征 + Tier 3) ──▶ US
 | 2026-12-26 | **Gate 1（发布后缺陷修复）** | `US-30` | PO 上报 macOS 控制台 `CoreML ... error code: -1` 刷屏；复现定位为 `yolov8s-worldv2.onnx` 在 CoreML EP 推理必失败，批准按 P1 立即修复。 | ✅ 已关闭 |
 | 2026-12-26 | **QA 复核（发布后缺陷修复）** | `US-30` | 第 1 轮独立审查 `PASS`（[REV-30.md](reviews/REV-30.md)，验收 `27 passed`；真机 CPU provider 推理正常、无 ORT 报错）；全量 `151 passed, 3 failed`，3 项失败经 stash 基线复跑确认与本 Story 无关。 | ✅ 已关闭 |
 | 2026-12-27 | **Gate 4（验收关闭）** | `US-30` | PO 已实机验收关闭，macOS CoreML 推理报错问题闭环。 | ✅ 已关闭 |
+| 2026-12-27 | **Gate 1（Sprint 6 / M5）** | `US-31`, `US-32` | PO 已确认 `US-31.md` 与 `US-32.md`（方案 A：Windows `--onedir` 便携包 + `-OrtBackend cpu\|dml` 开关，macOS 后续在 Mac 端单独打包），批准交由 `/teamwork` 严格串行推进 `US-31 → US-32`。 | ✅ 已关闭 |
 
 ---
 
@@ -223,5 +238,6 @@ US-27 (方案 A: 轮廓掩码 + PCA 姿态 + 部位特征 + Tier 3) ──▶ US
 - **Sprint 5（v0.3.1 航空摄影飞机焦点深度优化：`US-27`~`US-29`，P0/P1）**：✅ 已完成（全部 `Done`，PO 实机验收通过）
 - **US-30（macOS CoreML 飞机部位推理报错修复，P1）**：✅ 已完成（`Done`，PO 实机验收通过）
 - **已知问题（Mac 端待复现）**：`REV-18` 记录的 `test_scanner_db` / `test_rating` 各 1 项在 Windows 端实测通过（`2 passed`），保留给 Mac 端单独复现；另 `test_win_ui::test_dark_palette_and_fusion_style_applied` 在 macOS 会话下既有失败（stash 基线可复现），待独立排查
-- **M5（打包与文档，P2）**：📋 `W5-1`~`W5-2`（就绪，待 PO 确认打包范围后启动规划）
+- **M5（Windows 便携打包与文档，Sprint 6：`US-31`~`US-32`，P1/P2）**：🚀 Gate 1 已确认，交由 `/teamwork` 串行实施
+- **macOS 打包（`.app`/`.dmg`）**：📋 待后续在 Mac 机上单独规划执行
 - **v0.4.0+ 延展候选**：轻量 MegaDetector v6（<60MB ONNX）生态全物种召回、相机 MakerNote 原生 AF 点解析
