@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">PhotoRecycle</h1>
 <p align="center"><strong>AI 眼部对焦看细节，双图锁定挑连拍，联动安全清废片。</strong></p>
-<p align="center"><strong>v0.3.2</strong>　·　<strong>macOS &amp; Windows</strong>　·　Python 3.12 + PySide6　·　本地硬盘 &amp; SMB / NAS 数 TB 图库</p>
+<p align="center"><strong>v0.4.0</strong>　·　<strong>macOS &amp; Windows</strong>　·　Python 3.12 + PySide6　·　本地硬盘 &amp; SMB / NAS 数 TB 图库</p>
 <p align="center">
   <a href="#第一次使用"><strong>快速开始</strong></a>
   　·　<a href="#从一组连拍中挑出清晰的一张">连拍双图选片</a>
@@ -14,6 +14,13 @@
 </p>
 
 ![PhotoRecycle 主界面：左侧懒加载目录树与三态星标、中间虚拟化评分网格、右侧 100% 鸟眼 AI 焦点细节框与直方图](docs/screenshots/main-window.png)
+
+## v0.4.0 更新
+
+- **划图零 AI 阻塞 + 按需「精修焦点」按钮**　切换照片不再自动触发重型 AI 焦点精修，浏览划图丝滑顺畅；检查器、独立检视窗与双图对比窗（左右两侧）均提供按需「精修焦点」按钮，点击后后台执行 2048px 智能精修并严格按精度层级升级回写。
+- **跨窗口全分辨率 LRU 缓存与方向预读**　新增共享 `FullResImageCache`，在主窗口检查器、独立检视窗与双图对比窗之间复用已解码全分辨率 `QImage`，切窗与回看 0ms 直出并自动预读相邻照片。
+- **照片网格 60FPS 双池异步滚动**　缩略图加载拆分为可见区高优池与预读低优池，消除大图库快速滚动时的掉帧与磁盘争抢。
+- **双图对比窗增量胶片条与候选预读**　底部胶片条改为单次构建 + 原地增量更新 + 异步缩略图图标加载（滚动按需补载），彻底消除数百张照片切图时的卡顿；接入共享缓存并自动预读下一张未看候选，对齐焦点模式下精修升档自动重新居中。
 
 ## v0.3.2 更新
 

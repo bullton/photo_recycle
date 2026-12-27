@@ -626,3 +626,275 @@ def test_compare_dialog_align_focus_100_preserves_offset_on_pan_and_switch(
     dlg.fit_all()
     assert dlg.sync_offset == (0.0, 0.0)
     dlg.close()
+
+
+def test_compare_dialog_incremental_filmstrip_never_clears_or_rebuilds_items(
+    qtbot,
+    db_and_cache: tuple[PhotoDatabase, ThumbCache],
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    db, cache = db_and_cache
+    lib = tmp_path / "inc_film"
+    lib.mkdir()
+    for i in range(5):
+        save_rgb_as_jpg(make_sharp_rgb(w=640, h=480, seed=400 + i), lib / f"IF_{i:02d}.jpg")
+
+    PhotoScanner(db, cache, QualityThresholds()).scan_directory(lib, workers_override=2)
+    photos = db.query_photos(FilterCriteria())
+    p0, p1, p2, p3, p4 = (p.id for p in photos)
+
+    dlg = PhotoCompareDialog(db, cache, photos)
+    dlg.show()
+    qtbot.addWidget(dlg)
+
+    initial_items = [dlg.filmstrip.item(i) for i in range(dlg.filmstrip.count())]
+    assert len(initial_items) == 5
+
+    clear_calls: list[bool] = []
+    orig_clear = dlg.filmstrip.clear
+
+    def _spy_clear() -> None:
+        clear_calls.append(True)
+        orig_clear()
+
+    monkeypatch.setattr(dlg.filmstrip, "clear", _spy_clear)
+
+    # Sequence: next_candidate -> reject_candidate_and_next -> lock_side -> prev_candidate -> mark KEEP -> reset
+    assert dlg.next_candidate() is True
+    assert dlg.right_id == p2
+    assert dlg.filmstrip.currentItem() is initial_items[2]
+    assert "▸ 对比" in initial_items[2].text()
+    assert "▸ 对比" not in initial_items[1].text()
+
+    dlg.reject_candidate_and_next()
+    assert dlg.right_id == p3
+    assert "待删" in initial_items[2].text()
+    assert initial_items[2].background().color().name().lower() == "#361e20"
+    assert dlg.filmstrip.currentItem() is initial_items[3]
+
+    dlg.lock_side("right")
+    assert "★ 已锁定" in initial_items[3].text()
+    assert "待删" in initial_items[0].text()
+    assert "▸ 对比" in initial_items[0].text()
+    assert dlg.filmstrip.currentItem() is initial_items[0]
+
+    dlg._mark_one(p0, ReviewStatus.KEEP)
+    assert "保留" in initial_items[0].text()
+    assert dlg._by_id[p0].review_status == ReviewStatus.KEEP
+
+    dlg._mark_one(p0, ReviewStatus.UNREVIEWED)
+    assert "保留" not in initial_items[0].text()
+    assert "待删" not in initial_items[0].text()
+
+    # Wait for async filmstrip thumbnails to finish loading cleanly
+    qtbot.waitUntil(lambda: len(dlg._film_icon_loaded) == 5, timeout=5000)
+
+    # Verify object identity preserved and clear() was never called
+    assert clear_calls == []
+    for idx, orig_item in enumerate(initial_items):
+        assert dlg.filmstrip.item(idx) is orig_item
+
+    dlg.close()
+
+
+def test_compare_dialog_shared_image_cache_hit_prefetch_and_lifecycle(
+    qtbot,
+    db_and_cache: tuple[PhotoDatabase, ThumbCache],
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import numpy as np
+    from PySide6.QtGui import QImage
+
+    import photo_recycle.ui.compare_dialog as compare_mod
+    from photo_recycle.ui.image_cache import FullResImageCache
+
+    db, cache = db_and_cache
+    lib = tmp_path / "shared_cache"
+    lib.mkdir()
+    for i in range(4):
+        save_rgb_as_jpg(make_sharp_rgb(w=640, h=480, seed=500 + i), lib / f"SC_{i:02d}.jpg")
+
+    PhotoScanner(db, cache, QualityThresholds()).scan_directory(lib, workers_override=2)
+    photos = db.query_photos(FilterCriteria())
+    p0, p1, p2, p3 = photos
+
+    shared = FullResImageCache()
+    for rec in (p0, p1, p2):
+        arr = np.full((240, 320, 3), 128, dtype=np.uint8)
+        qimg = QImage(arr.data, 320, 240, 320 * 3, QImage.Format.Format_RGB888).copy()
+        shared.put_qimage(rec, qimg)
+
+    decode_calls: list[Path] = []
+    orig_decode = compare_mod.decode_full_resolution
+
+    def _spy_decode(path: Path):
+        decode_calls.append(Path(path))
+        return orig_decode(path)
+
+    monkeypatch.setattr(compare_mod, "decode_full_resolution", _spy_decode)
+
+    prefetch_batches: list[list[int]] = []
+    orig_prefetch = shared.prefetch
+
+    def _spy_prefetch(records):
+        prefetch_batches.append([r.id for r in records])
+        return orig_prefetch(records)
+
+    monkeypatch.setattr(shared, "prefetch", _spy_prefetch)
+
+    shutdown_called = False
+    orig_shutdown = shared.shutdown
+
+    def _spy_shutdown() -> None:
+        nonlocal shutdown_called
+        shutdown_called = True
+        orig_shutdown()
+
+    monkeypatch.setattr(shared, "shutdown", _spy_shutdown)
+
+    dlg = PhotoCompareDialog(db, cache, photos, image_cache=shared)
+    dlg.show()
+    qtbot.addWidget(dlg)
+
+    # Initial pair hits shared cache -> zero decode_full_resolution calls
+    assert decode_calls == []
+    assert p0.id in dlg._full_res_cache
+    assert p1.id in dlg._full_res_cache
+    # Initial load prefetches next unseen candidate p2
+    assert prefetch_batches
+    assert p2.id in prefetch_batches[-1]
+    assert p0.id not in prefetch_batches[-1]
+    assert p1.id not in prefetch_batches[-1]
+
+    # Switch to cached p2 -> still zero decode calls, prefetches [p3, p1]
+    assert dlg.next_candidate() is True
+    assert dlg.right_id == p2.id
+    assert decode_calls == []
+    assert prefetch_batches[-1] == [p3.id, p1.id]
+
+    # Closing dialog must NOT shut down the externally owned shared cache
+    dlg.close()
+    assert shutdown_called is False
+    assert shared._shutdown_event.is_set() is False
+    assert shared.contains(p0) is True
+
+    # Two-photo list edge case: no invalid prefetch for displayed photos
+    prefetch_batches.clear()
+    dlg2 = PhotoCompareDialog(db, cache, [p0, p1], image_cache=shared)
+    dlg2.show()
+    qtbot.addWidget(dlg2)
+    assert prefetch_batches == []
+    dlg2.close()
+    assert shutdown_called is False
+
+    orig_shutdown()
+
+
+def test_compare_dialog_refine_focus_buttons_upgrade_db_signal_and_realign(
+    qtbot,
+    db_and_cache: tuple[PhotoDatabase, ThumbCache],
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import numpy as np
+    from PySide6.QtGui import QImage
+
+    import photo_recycle.ui.inspector_panel as inspector_mod
+    from photo_recycle.core.focus_detector import FocusResult
+    from photo_recycle.ui.image_cache import FullResImageCache
+
+    db, cache = db_and_cache
+    lib = tmp_path / "refine_cmp"
+    lib.mkdir()
+    for i in range(3):
+        save_rgb_as_jpg(make_sharp_rgb(w=2400, h=1600, seed=600 + i), lib / f"RC_{i:02d}.jpg")
+
+    PhotoScanner(db, cache, QualityThresholds()).scan_directory(lib, workers_override=2)
+    photos = db.query_photos(FilterCriteria())
+    p0, p1, p2 = (p.id for p in photos)
+    db.update_photo_focus(p0, 0.5, 0.5, "主体")
+    db.update_photo_focus(p1, 0.5, 0.5, "鸟")
+    photos = db.query_photos(FilterCriteria())
+
+    # Pre-warm shared cache so refine reuses cached QImage without calling decode_full_resolution
+    shared = FullResImageCache()
+    for rec in photos[:2]:
+        arr = np.full((1600, 2400, 3), 120, dtype=np.uint8)
+        qimg = QImage(arr.data, 2400, 1600, 2400 * 3, QImage.Format.Format_RGB888).copy()
+        shared.put_qimage(rec, qimg)
+
+    decode_calls: list[Path] = []
+    monkeypatch.setattr(
+        inspector_mod,
+        "decode_full_resolution",
+        lambda p: decode_calls.append(Path(p)) or np.full((1600, 2400, 3), 120, dtype=np.uint8),
+    )
+
+    # First call upgrades left ("主体" Tier 1 -> "人眼" Tier 3); second upgrades right ("鸟" Tier 2 -> "鸟眼" Tier 3)
+    fake_results = [
+        FocusResult(x=0.31, y=0.41, label="人眼", source="mock"),
+        FocusResult(x=0.71, y=0.29, label="鸟眼", source="mock"),
+    ]
+    call_idx = 0
+
+    def _fake_detect(rgb):
+        nonlocal call_idx
+        res = fake_results[min(call_idx, len(fake_results) - 1)]
+        call_idx += 1
+        return res
+
+    monkeypatch.setattr(inspector_mod, "detect_smart_focus", _fake_detect)
+
+    emitted: list[tuple[int, float, float, str]] = []
+    dlg = PhotoCompareDialog(db, cache, photos, image_cache=shared)
+    dlg.resize(1280, 820)
+    dlg.focus_detected.connect(lambda pid, fx, fy, lbl: emitted.append((pid, fx, fy, lbl)))
+    dlg.show()
+    qtbot.addWidget(dlg)
+
+    # Verify both buttons exist in footer layouts
+    assert dlg.btn_left_refine_focus.text() == "精修焦点"
+    assert dlg.btn_right_refine_focus.text() == "精修焦点"
+
+    # Enable align focus 100% before refining
+    dlg.align_focus_100()
+    assert dlg._focus_aligned is True
+    assert abs(dlg.left_view.center_norm[0] - 0.5) < 1e-3
+
+    # Trigger left refine via real button click
+    qtbot.mouseClick(dlg.btn_left_refine_focus, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: len(emitted) == 1, timeout=5000)
+    assert dlg.btn_left_refine_focus.isEnabled() is True
+    assert dlg.btn_left_refine_focus.text() == "精修焦点"
+    assert emitted[0][0] == p0
+    assert emitted[0][3] == "人眼"
+    assert abs(emitted[0][1] - 0.31) < 1e-3
+    assert abs(emitted[0][2] - 0.41) < 1e-3
+    assert "人眼" in dlg.lbl_left_header.text()
+    db_p0 = db.get_photos_by_ids([p0])[0]
+    assert db_p0.focus_label == "人眼"
+    assert abs((db_p0.focus_x or 0.0) - 0.31) < 1e-3
+    # Aligned focus center & offset automatically updated
+    assert abs(dlg.left_view.center_norm[0] - 0.31) < 0.01
+    assert abs(dlg.left_view.center_norm[1] - 0.41) < 0.01
+    assert abs(dlg.sync_offset[0] - (0.5 - 0.31)) < 1e-3
+    assert abs(dlg.sync_offset[1] - (0.5 - 0.41)) < 1e-3
+
+    # Trigger right refine via real button click
+    qtbot.mouseClick(dlg.btn_right_refine_focus, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: len(emitted) == 2, timeout=5000)
+    assert dlg.btn_right_refine_focus.isEnabled() is True
+    assert emitted[1][0] == p1
+    assert emitted[1][3] == "鸟眼"
+    assert "鸟眼" in dlg.lbl_right_header.text()
+    assert abs(dlg.right_view.center_norm[0] - 0.71) < 0.01
+    assert abs(dlg.right_view.center_norm[1] - 0.29) < 0.01
+    assert abs(dlg.sync_offset[0] - (0.71 - 0.31)) < 1e-3
+    assert abs(dlg.sync_offset[1] - (0.29 - 0.41)) < 1e-3
+    # Zero redundant full-res disk decodes because cached QImage was reused
+    assert decode_calls == []
+
+    dlg.close()
+    shared.shutdown()

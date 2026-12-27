@@ -1624,10 +1624,12 @@ class MainWindow(QMainWindow):
             baseline_id=base_id,
             candidate_id=cand_id,
             window_title=f"连拍双图锁定对比（共 {len(records)} 张）",
+            image_cache=self.full_res_cache,
             parent=self,
         )
         dlg.statuses_changed.connect(self._on_compare_statuses_changed)
         dlg.rating_change_requested.connect(lambda pid, r: self._on_set_rating_ui([pid], r))
+        dlg.focus_detected.connect(self._on_inspector_focus_detected)
         dlg.finished.connect(self._on_compare_dialog_closed)
         self._compare_dialog = dlg
         dlg.show()
@@ -1647,9 +1649,16 @@ class MainWindow(QMainWindow):
             self._inspect_layout_mode = self._inspect_dialog.layout_mode
             self._inspect_dialog.close()
             self._inspect_dialog = None
-        dlg = PhotoCompareDialog(self.db, self.thumb_cache, records, parent=self)
+        dlg = PhotoCompareDialog(
+            self.db,
+            self.thumb_cache,
+            records,
+            image_cache=self.full_res_cache,
+            parent=self,
+        )
         dlg.statuses_changed.connect(self._on_compare_statuses_changed)
         dlg.rating_change_requested.connect(lambda pid, r: self._on_set_rating_ui([pid], r))
+        dlg.focus_detected.connect(self._on_inspector_focus_detected)
         dlg.finished.connect(self._on_compare_dialog_closed)
         self._compare_dialog = dlg
         dlg.show()
@@ -1799,10 +1808,12 @@ class MainWindow(QMainWindow):
             photos,
             baseline_id=best_id,
             window_title=f"连拍组 #{burst_group_id} 双图锁定对比（共 {len(photos)} 张）",
+            image_cache=self.full_res_cache,
             parent=self,
         )
         dlg.statuses_changed.connect(self._on_compare_statuses_changed)
         dlg.rating_change_requested.connect(lambda pid, r: self._on_set_rating_ui([pid], r))
+        dlg.focus_detected.connect(self._on_inspector_focus_detected)
         dlg.finished.connect(self._on_compare_dialog_closed)
         self._compare_dialog = dlg
         dlg.show()

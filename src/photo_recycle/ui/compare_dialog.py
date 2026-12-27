@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 from collections import OrderedDict
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Literal
 
@@ -31,11 +32,47 @@ from photo_recycle.core.decoder import decode_full_resolution
 from photo_recycle.models.types import PhotoRecord, ReviewStatus
 from photo_recycle.storage.database import PhotoDatabase
 from photo_recycle.storage.thumb_cache import ThumbCache
-from photo_recycle.ui.inspector_panel import StarRatingWidget
+from photo_recycle.ui.image_cache import CacheKey, FullResImageCache
+from photo_recycle.ui.inspector_panel import (
+    StarRatingWidget,
+    _FocusRefineSignals,
+    _FocusRefineTask,
+)
 from photo_recycle.ui.win_native import apply_dark_title_bar
 
 _PHOTO_ID_ROLE = Qt.ItemDataRole.UserRole + 1
 _MAX_FULL_RES_CACHE = 8
+
+
+class _FilmThumbSignals(QObject):
+    loaded = Signal(int, QImage)  # photo_id, qimage
+
+
+class _FilmThumbTask(QRunnable):
+    """Background filmstrip thumbnail loader (reads QImage off UI thread)."""
+
+    def __init__(
+        self,
+        photo_id: int,
+        thumb_path: Path,
+        signals: _FilmThumbSignals,
+        shutdown_event: threading.Event,
+    ) -> None:
+        super().__init__()
+        self.photo_id = photo_id
+        self.thumb_path = thumb_path
+        self.signals = signals
+        self.shutdown_event = shutdown_event
+
+    def run(self) -> None:
+        if self.shutdown_event.is_set():
+            return
+        try:
+            qimg = QImage(str(self.thumb_path))
+            if not self.shutdown_event.is_set() and not qimg.isNull():
+                self.signals.loaded.emit(self.photo_id, qimg)
+        except Exception:
+            pass
 
 
 class _CompareDecodeSignals(QObject):
@@ -235,6 +272,7 @@ class PhotoCompareDialog(QDialog):
 
     statuses_changed = Signal(list, str)  # list[int] photo_ids, ReviewStatus value
     rating_change_requested = Signal(int, int)  # photo_id, new_rating (0..5)
+    focus_detected = Signal(int, float, float, str)  # photo_id, fx, fy, focus_label
 
     def __init__(
         self,
@@ -245,11 +283,16 @@ class PhotoCompareDialog(QDialog):
         baseline_id: int | None = None,
         candidate_id: int | None = None,
         window_title: str | None = None,
+        image_cache: FullResImageCache | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.db = db
         self.thumb_cache = thumb_cache
+        self._owns_image_cache = image_cache is None
+        self._image_cache: FullResImageCache = (
+            image_cache if image_cache is not None else FullResImageCache(self)
+        )
         self.photos: list[PhotoRecord] = list(photos)
         self._by_id: dict[int, PhotoRecord] = {p.id: p for p in self.photos}
         self._id_to_index: dict[int, int] = {p.id: i for i, p in enumerate(self.photos)}
@@ -274,12 +317,29 @@ class PhotoCompareDialog(QDialog):
         self._seen_ids: set[int] = {self._left_id, self._right_id}
 
         self._full_res_cache: OrderedDict[int, QPixmap] = OrderedDict()
+        self._full_res_cache_keys: dict[int, CacheKey] = {}
         self._inflight_ids: set[int] = set()
+        self._film_items: dict[int, QListWidgetItem] = {}
+        self._film_icon_loaded: set[int] = set()
+        self._film_icon_inflight: set[int] = set()
+        self._prev_film_locked_id: int | None = None
+        self._prev_film_active_id: int | None = None
+        self._film_initialized: bool = False
+        self._side_refine_gen: dict[str, int] = {"left": 0, "right": 0}
+        self._side_refining_photo_id: dict[str, int | None] = {"left": None, "right": None}
+        self._refine_req_side: dict[int, tuple[Literal["left", "right"], int]] = {}
+        self._next_refine_req_id: int = 0
         self._shutdown_event = threading.Event()
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(2)
+        self._thumb_pool = QThreadPool(self)
+        self._thumb_pool.setMaxThreadCount(2)
         self._signals = _CompareDecodeSignals(self)
         self._signals.loaded.connect(self._on_full_res_loaded)
+        self._thumb_signals = _FilmThumbSignals(self)
+        self._thumb_signals.loaded.connect(self._on_film_thumb_loaded)
+        self._refine_signals = _FocusRefineSignals(self)
+        self._refine_signals.refined.connect(self._on_side_focus_refined)
         self._dark_title_bar_applied: bool = False
         self._focus_aligned: bool = False
         self._sync_offset: tuple[float, float] = (0.0, 0.0)  # (right_cx - left_cx, right_cy - left_cy)
@@ -289,6 +349,7 @@ class PhotoCompareDialog(QDialog):
         )
         self.resize(1280, 820)
         self._build_ui()
+        self._init_filmstrip()
         self._bind_shortcuts()
         self.refresh_statuses_from_db()
         self._refresh_all()
@@ -313,9 +374,24 @@ class PhotoCompareDialog(QDialog):
         if self._shutdown_event.is_set():
             return
         self._shutdown_event.set()
+        self._side_refine_gen["left"] += 1
+        self._side_refine_gen["right"] += 1
+        self._side_refining_photo_id["left"] = None
+        self._side_refining_photo_id["right"] = None
+        self._refine_req_side.clear()
         self._signals.blockSignals(True)
+        self._thumb_signals.blockSignals(True)
+        self._refine_signals.blockSignals(True)
         self._pool.clear()
+        self._thumb_pool.clear()
         self._pool.waitForDone(1500)
+        self._thumb_pool.waitForDone(1500)
+        if self._owns_image_cache:
+            self._image_cache.shutdown()
+
+    def done(self, result: int) -> None:
+        self.shutdown()
+        super().done(result)
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
@@ -413,7 +489,7 @@ class PhotoCompareDialog(QDialog):
                 self.statuses_changed.emit([prev_locked_id], str(ReviewStatus.REJECT))
         self._locked_side = side
         self._refresh_headers_and_views(reload_left=False, reload_right=False)
-        self._refresh_filmstrip()
+        self._refresh_filmstrip([prev_locked_id])
 
     def toggle_lock_side(self) -> None:
         """Switch lock in-place between 'left' and 'right' panes (shortcut: L)."""
@@ -508,6 +584,10 @@ class PhotoCompareDialog(QDialog):
 
         left_foot = QHBoxLayout()
         left_foot.setSpacing(6)
+        self.btn_left_refine_focus = QPushButton("精修焦点")
+        self.btn_left_refine_focus.setToolTip("按需运行 2048px 智能焦点精修（严格升档不降档）")
+        self.btn_left_refine_focus.clicked.connect(lambda: self.refine_side_focus("left"))
+        left_foot.addWidget(self.btn_left_refine_focus)
         left_foot.addStretch(1)
 
         self.btn_left_lock = QPushButton("★ 已锁定")
@@ -574,6 +654,10 @@ class PhotoCompareDialog(QDialog):
 
         right_foot = QHBoxLayout()
         right_foot.setSpacing(6)
+        self.btn_right_refine_focus = QPushButton("精修焦点")
+        self.btn_right_refine_focus.setToolTip("按需运行 2048px 智能焦点精修（严格升档不降档）")
+        self.btn_right_refine_focus.clicked.connect(lambda: self.refine_side_focus("right"))
+        right_foot.addWidget(self.btn_right_refine_focus)
         right_foot.addStretch(1)
 
         self.btn_right_lock = QPushButton("锁定此图 (L)")
@@ -636,6 +720,9 @@ class PhotoCompareDialog(QDialog):
         self.filmstrip.itemClicked.connect(self._on_film_clicked)
         self.filmstrip.itemDoubleClicked.connect(self._on_film_double_clicked)
         self.filmstrip.customContextMenuRequested.connect(self._on_film_context_menu)
+        self.filmstrip.horizontalScrollBar().valueChanged.connect(
+            lambda _v: self._queue_visible_film_icons()
+        )
         root.addWidget(self.filmstrip)
 
     def _bind_shortcuts(self) -> None:
@@ -695,12 +782,42 @@ class PhotoCompareDialog(QDialog):
             ReviewStatus.REJECT: "待删",
         }.get(st, "")
 
+    def _store_pixmap_lru(self, rec: PhotoRecord, pm: QPixmap) -> None:
+        self._full_res_cache[rec.id] = pm
+        self._full_res_cache_keys[rec.id] = FullResImageCache.make_key(rec)
+        self._full_res_cache.move_to_end(rec.id)
+        while len(self._full_res_cache) > _MAX_FULL_RES_CACHE:
+            old_id, _old_pm = self._full_res_cache.popitem(last=False)
+            self._full_res_cache_keys.pop(old_id, None)
+
+    def _schedule_neighbor_prefetch(self) -> None:
+        if self._shutdown_event.is_set():
+            return
+        current_ids = {self._left_id, self._right_id}
+        records: list[PhotoRecord] = []
+        seen: set[int] = set()
+        for pid in (self._next_unseen_photo_id(), self._prev_photo_id()):
+            if pid is None or pid in current_ids or pid in seen:
+                continue
+            rec = self._by_id.get(pid)
+            if rec is not None:
+                seen.add(pid)
+                records.append(rec)
+        if records:
+            self._image_cache.prefetch(records)
+
     def _best_pixmap_for(self, rec: PhotoRecord) -> tuple[QPixmap | None, bool]:
-        """Return (pixmap, is_full_res) and queue async full-res decode if not cached."""
-        full = self._full_res_cache.get(rec.id)
-        if full is not None:
-            self._full_res_cache.move_to_end(rec.id)
-            return full, True
+        """Return (pixmap, is_full_res), checking shared FullResImageCache first."""
+        shared_img = self._image_cache.get_qimage(rec)
+        if shared_img is not None and not shared_img.isNull():
+            key = FullResImageCache.make_key(rec)
+            cached_pm = self._full_res_cache.get(rec.id)
+            if cached_pm is not None and self._full_res_cache_keys.get(rec.id) == key:
+                self._full_res_cache.move_to_end(rec.id)
+                return cached_pm, True
+            pm = QPixmap.fromImage(shared_img)
+            self._store_pixmap_lru(rec, pm)
+            return pm, True
 
         if rec.id not in self._inflight_ids and not self._shutdown_event.is_set():
             self._inflight_ids.add(rec.id)
@@ -715,16 +832,139 @@ class PhotoCompareDialog(QDialog):
         self._inflight_ids.discard(photo_id)
         if self._shutdown_event.is_set() or image.isNull():
             return
+        rec = self._by_id.get(photo_id)
+        if rec is not None:
+            self._image_cache.put_qimage(rec, image)
         pm = QPixmap.fromImage(image)
-        self._full_res_cache[photo_id] = pm
-        self._full_res_cache.move_to_end(photo_id)
-        while len(self._full_res_cache) > _MAX_FULL_RES_CACHE:
-            self._full_res_cache.popitem(last=False)
+        if rec is not None:
+            self._store_pixmap_lru(rec, pm)
+        else:
+            self._full_res_cache[photo_id] = pm
+            self._full_res_cache.move_to_end(photo_id)
+            while len(self._full_res_cache) > _MAX_FULL_RES_CACHE:
+                old_id, _old_pm = self._full_res_cache.popitem(last=False)
+                self._full_res_cache_keys.pop(old_id, None)
 
+        touched_visible = False
         if photo_id == self._left_id:
             self.left_view.set_pixmap(pm, preserve_view=True)
+            touched_visible = True
         if photo_id == self._right_id:
             self.right_view.set_pixmap(pm, preserve_view=True)
+            touched_visible = True
+        if touched_visible:
+            self._schedule_neighbor_prefetch()
+
+    def _is_refine_stale(self, side: str, gen: int) -> bool:
+        return self._shutdown_event.is_set() or self._side_refine_gen.get(side) != gen
+
+    def _cancel_side_refine(self, side: Literal["left", "right"]) -> None:
+        self._side_refine_gen[side] += 1
+        self._side_refining_photo_id[side] = None
+        for rid, (s, _g) in list(self._refine_req_side.items()):
+            if s == side:
+                self._refine_req_side.pop(rid, None)
+        btn = self.btn_left_refine_focus if side == "left" else self.btn_right_refine_focus
+        btn.setText("精修焦点")
+        btn.setEnabled(True)
+
+    def refine_side_focus(self, side: Literal["left", "right"]) -> bool:
+        """Trigger on-demand 2048px smart focus refinement for the left or right pane."""
+        if side not in ("left", "right") or self._shutdown_event.is_set():
+            return False
+        photo_id = self._left_id if side == "left" else self._right_id
+        rec = self._by_id.get(photo_id)
+        if rec is None or self._side_refining_photo_id.get(side) == photo_id:
+            return False
+
+        cached_focus: tuple[float, float, str] | None
+        if rec.focus_x is not None and rec.focus_y is not None:
+            cached_focus = (rec.focus_x, rec.focus_y, rec.focus_label or "自动焦点")
+        else:
+            cached_focus = None
+
+        cached_img = self._image_cache.get_qimage(rec)
+        source_img = (
+            cached_img.copy() if (cached_img is not None and not cached_img.isNull()) else None
+        )
+
+        self._side_refine_gen[side] += 1
+        gen = self._side_refine_gen[side]
+        self._next_refine_req_id += 1
+        req_id = self._next_refine_req_id
+        self._refine_req_side[req_id] = (side, gen)
+        self._side_refining_photo_id[side] = photo_id
+
+        btn = self.btn_left_refine_focus if side == "left" else self.btn_right_refine_focus
+        btn.setText("精修中…")
+        btn.setEnabled(False)
+
+        self._pool.start(
+            _FocusRefineTask(
+                req_id,
+                photo_id,
+                Path(rec.path),
+                cached_focus,
+                self._refine_signals,
+                self._shutdown_event,
+                lambda _rid, s=side, g=gen: self._is_refine_stale(s, g),
+                source_image=source_img,
+            )
+        )
+        return True
+
+    def _on_side_focus_refined(
+        self,
+        req_id: int,
+        photo_id: int,
+        focus_x: float,
+        focus_y: float,
+        focus_label: str,
+        upgraded: bool,
+    ) -> None:
+        entry = self._refine_req_side.pop(req_id, None)
+        if self._shutdown_event.is_set() or entry is None:
+            return
+        side, gen = entry
+        if self._side_refine_gen.get(side) != gen:
+            return
+        self._side_refining_photo_id[side] = None
+        btn = self.btn_left_refine_focus if side == "left" else self.btn_right_refine_focus
+        btn.setText("精修焦点")
+        btn.setEnabled(True)
+
+        cur_id = self._left_id if side == "left" else self._right_id
+        if cur_id != photo_id or not upgraded:
+            return
+        rec = self._by_id.get(photo_id)
+        if rec is None:
+            return
+        new_label = (focus_label or "").strip() or "自动焦点"
+        self.db.update_photo_focus(photo_id, focus_x, focus_y, new_label)
+        rec.focus_x = focus_x
+        rec.focus_y = focus_y
+        rec.focus_label = new_label
+        self.focus_detected.emit(photo_id, focus_x, focus_y, new_label)
+        self._refresh_headers_and_views(reload_left=False, reload_right=False)
+
+        view = self.left_view if side == "left" else self.right_view
+        if self._focus_aligned:
+            lx_f, ly_f = self._focus_norm_for(self._left_id)
+            rx_f, ry_f = self._focus_norm_for(self._right_id)
+            self._sync_offset = (rx_f - lx_f, ry_f - ly_f)
+            scale_l = self.left_view.current_scale
+            scale_r = self.right_view.current_scale
+            target_scale = scale_l if scale_l > 0.0 else (scale_r if scale_r > 0.0 else 1.0)
+            if side == "left":
+                self.left_view.set_zoom_scale(target_scale, center_norm=(lx_f, ly_f), emit_signal=False)
+                if self.chk_sync.isChecked():
+                    self.right_view.set_zoom_scale(target_scale, center_norm=(rx_f, ry_f), emit_signal=False)
+            else:
+                self.right_view.set_zoom_scale(target_scale, center_norm=(rx_f, ry_f), emit_signal=False)
+                if self.chk_sync.isChecked():
+                    self.left_view.set_zoom_scale(target_scale, center_norm=(lx_f, ly_f), emit_signal=False)
+        elif view.current_scale > 0.0:
+            view.set_zoom_scale(view.current_scale, center_norm=(focus_x, focus_y), emit_signal=False)
 
     def _refresh_headers_and_views(self, *, reload_left: bool = True, reload_right: bool = True) -> None:
         locked_id = self.locked_photo_id
@@ -801,58 +1041,162 @@ class PhotoCompareDialog(QDialog):
         self.btn_right_prev.setEnabled((not right_locked) and has_prev)
         self.btn_right_next.setEnabled((not right_locked) and has_next)
 
+        if reload_left and self._side_refining_photo_id.get("left") not in (None, self._left_id):
+            self._cancel_side_refine("left")
+        if reload_right and self._side_refining_photo_id.get("right") not in (None, self._right_id):
+            self._cancel_side_refine("right")
         if reload_left or reload_right:
             self._prepare_focus_aligned_centers(reload_left=reload_left, reload_right=reload_right)
+        hit_any = False
         if reload_left:
-            pm_l, _ = self._best_pixmap_for(left_rec)
+            pm_l, is_full_l = self._best_pixmap_for(left_rec)
             self.left_view.set_pixmap(pm_l, preserve_view=True)
+            hit_any = hit_any or is_full_l
         if reload_right:
-            pm_r, _ = self._best_pixmap_for(right_rec)
+            pm_r, is_full_r = self._best_pixmap_for(right_rec)
             self.right_view.set_pixmap(pm_r, preserve_view=True)
+            hit_any = hit_any or is_full_r
+        if (reload_left or reload_right) and hit_any:
+            self._schedule_neighbor_prefetch()
 
-    def _refresh_filmstrip(self) -> None:
-        self.filmstrip.clear()
-        locked_id = self.locked_photo_id
-        active_id = self.active_photo_id
+    def _init_filmstrip(self) -> None:
+        if self._film_initialized:
+            return
+        self._film_initialized = True
+        self._film_items.clear()
         for rec in self.photos:
-            role_tag = ""
-            if rec.id == locked_id:
-                role_tag = "★ 已锁定"
-            elif rec.id == active_id:
-                role_tag = "▸ 对比"
-            st = self._short_status(rec.review_status)
-            meta = f"{rec.quality_score:.0f}分"
-            if role_tag and st:
-                line2 = f"{role_tag} · {st}"
-            elif role_tag or st:
-                line2 = role_tag or st
-            else:
-                line2 = meta
-
-            item = QListWidgetItem(f"{rec.filename}\n{line2}")
+            item = QListWidgetItem()
             item.setData(_PHOTO_ID_ROLE, rec.id)
-            tp = self.thumb_cache.get_thumb_path(rec.thumb_key)
-            if tp is not None:
-                item.setIcon(QIcon(str(tp)))
             item.setToolTip(
                 f"{rec.filename}  |  质量 {rec.quality_score:.1f}  |  锐度 {rec.sharpness_score:.1f}\n"
                 "单击切换未锁定侧对比图，双击设为当前锁定图"
             )
-            if rec.review_status == ReviewStatus.KEEP:
-                item.setForeground(QColor("#7BD89A"))
-            elif rec.review_status == ReviewStatus.REJECT:
-                item.setForeground(QColor("#FF8A8A"))
-            if rec.id == locked_id:
-                item.setBackground(QColor("#3D311B"))
-            elif rec.id == active_id:
-                item.setBackground(QColor("#1E3852"))
-            elif rec.review_status == ReviewStatus.KEEP:
-                item.setBackground(QColor("#1E3326"))
-            elif rec.review_status == ReviewStatus.REJECT:
-                item.setBackground(QColor("#361E20"))
             self.filmstrip.addItem(item)
-            if rec.id == active_id:
-                self.filmstrip.setCurrentItem(item)
+            self._film_items[rec.id] = item
+        self._queue_visible_film_icons()
+
+    def _queue_visible_film_icons(self) -> None:
+        if self._shutdown_event.is_set() or not self.photos:
+            return
+        target_ids: list[int] = []
+        seen: set[int] = set()
+
+        def _add_idx(idx: int) -> None:
+            if 0 <= idx < len(self.photos):
+                pid = self.photos[idx].id
+                if pid not in seen:
+                    seen.add(pid)
+                    target_ids.append(pid)
+
+        for i in range(min(30, len(self.photos))):
+            _add_idx(i)
+
+        for center_pid in (self.locked_photo_id, self.active_photo_id):
+            cidx = self._id_to_index.get(center_pid)
+            if cidx is not None:
+                for i in range(cidx - 8, cidx + 12):
+                    _add_idx(i)
+
+        vp = self.filmstrip.viewport().rect()
+        if not vp.isEmpty():
+            top_left = self.filmstrip.itemAt(vp.left() + 4, vp.center().y())
+            bottom_right = self.filmstrip.itemAt(vp.right() - 4, vp.center().y())
+            if top_left is not None:
+                r0 = self.filmstrip.row(top_left)
+                r1 = self.filmstrip.row(bottom_right) if bottom_right is not None else r0 + 15
+                for i in range(min(r0, r1) - 4, max(r0, r1) + 8):
+                    _add_idx(i)
+
+        for pid in target_ids:
+            if pid in self._film_icon_loaded or pid in self._film_icon_inflight:
+                continue
+            rec = self._by_id.get(pid)
+            if rec is None:
+                continue
+            tp = self.thumb_cache.get_thumb_path(rec.thumb_key)
+            if tp is None:
+                self._film_icon_loaded.add(pid)
+                continue
+            self._film_icon_inflight.add(pid)
+            self._thumb_pool.start(
+                _FilmThumbTask(pid, tp, self._thumb_signals, self._shutdown_event)
+            )
+
+    def _on_film_thumb_loaded(self, photo_id: int, image: QImage) -> None:
+        self._film_icon_inflight.discard(photo_id)
+        if self._shutdown_event.is_set() or image.isNull():
+            return
+        item = self._film_items.get(photo_id)
+        if item is None:
+            return
+        self._film_icon_loaded.add(photo_id)
+        item.setIcon(QIcon(QPixmap.fromImage(image)))
+
+    def _update_filmstrip_item(self, pid: int, locked_id: int, active_id: int) -> None:
+        item = self._film_items.get(pid)
+        rec = self._by_id.get(pid)
+        if item is None or rec is None:
+            return
+        role_tag = ""
+        if rec.id == locked_id:
+            role_tag = "★ 已锁定"
+        elif rec.id == active_id:
+            role_tag = "▸ 对比"
+        st = self._short_status(rec.review_status)
+        meta = f"{rec.quality_score:.0f}分"
+        if role_tag and st:
+            line2 = f"{role_tag} · {st}"
+        elif role_tag or st:
+            line2 = role_tag or st
+        else:
+            line2 = meta
+
+        item.setText(f"{rec.filename}\n{line2}")
+        if rec.review_status == ReviewStatus.KEEP:
+            item.setForeground(QColor("#7BD89A"))
+        elif rec.review_status == ReviewStatus.REJECT:
+            item.setForeground(QColor("#FF8A8A"))
+        else:
+            item.setData(Qt.ItemDataRole.ForegroundRole, None)
+
+        if rec.id == locked_id:
+            item.setBackground(QColor("#3D311B"))
+        elif rec.id == active_id:
+            item.setBackground(QColor("#1E3852"))
+        elif rec.review_status == ReviewStatus.KEEP:
+            item.setBackground(QColor("#1E3326"))
+        elif rec.review_status == ReviewStatus.REJECT:
+            item.setBackground(QColor("#361E20"))
+        else:
+            item.setData(Qt.ItemDataRole.BackgroundRole, None)
+
+    def _refresh_filmstrip(self, changed_ids: Iterable[int] | None = None) -> None:
+        if not self._film_initialized:
+            self._init_filmstrip()
+        locked_id = self.locked_photo_id
+        active_id = self.active_photo_id
+        if changed_ids is None:
+            target_ids: Iterable[int] = self._film_items.keys()
+        else:
+            merged: set[int] = set(changed_ids)
+            for pid in (
+                self._prev_film_locked_id,
+                self._prev_film_active_id,
+                locked_id,
+                active_id,
+            ):
+                if pid is not None:
+                    merged.add(pid)
+            target_ids = merged
+        for pid in target_ids:
+            self._update_filmstrip_item(pid, locked_id, active_id)
+        self._prev_film_locked_id = locked_id
+        self._prev_film_active_id = active_id
+        active_item = self._film_items.get(active_id)
+        if active_item is not None:
+            self.filmstrip.setCurrentItem(active_item)
+            self.filmstrip.scrollToItem(active_item)
+        self._queue_visible_film_icons()
 
     def _refresh_all(self) -> None:
         self._refresh_headers_and_views(reload_left=True, reload_right=True)
@@ -984,11 +1328,13 @@ class PhotoCompareDialog(QDialog):
         else:
             self._left_id = photo_id
             self._refresh_headers_and_views(reload_left=True, reload_right=False)
-        self._refresh_filmstrip()
+        self._refresh_filmstrip([photo_id])
 
     def swap_sides(self) -> None:
         if len(self.photos) <= 1:
             return
+        self._cancel_side_refine("left")
+        self._cancel_side_refine("right")
         self._left_id, self._right_id = self._right_id, self._left_id
         self._refresh_all()
 
@@ -1011,7 +1357,7 @@ class PhotoCompareDialog(QDialog):
         else:
             self._left_id = next_id
             self._refresh_headers_and_views(reload_left=True, reload_right=False)
-        self._refresh_filmstrip()
+        self._refresh_filmstrip([next_id])
         return True
 
     def prev_candidate(self) -> bool:
@@ -1025,7 +1371,7 @@ class PhotoCompareDialog(QDialog):
         else:
             self._left_id = prev_id
             self._refresh_headers_and_views(reload_left=True, reload_right=False)
-        self._refresh_filmstrip()
+        self._refresh_filmstrip([prev_id])
         return True
 
     def _reject_side(self, side: Literal["left", "right"]) -> None:
@@ -1041,7 +1387,7 @@ class PhotoCompareDialog(QDialog):
         self.db.set_review_status([photo_id], status)
         rec.review_status = status
         self._refresh_headers_and_views(reload_left=False, reload_right=False)
-        self._refresh_filmstrip()
+        self._refresh_filmstrip([photo_id])
         self.statuses_changed.emit([photo_id], str(status))
 
     def reject_candidate_and_next(self) -> None:
@@ -1058,7 +1404,7 @@ class PhotoCompareDialog(QDialog):
             for pid in reject_ids:
                 self._by_id[pid].review_status = ReviewStatus.REJECT
         self._refresh_headers_and_views(reload_left=False, reload_right=False)
-        self._refresh_filmstrip()
+        self._refresh_filmstrip([keep_id, *reject_ids])
         self.statuses_changed.emit([keep_id], str(ReviewStatus.KEEP))
         if reject_ids:
             self.statuses_changed.emit(reject_ids, str(ReviewStatus.REJECT))
