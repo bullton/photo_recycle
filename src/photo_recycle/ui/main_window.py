@@ -1691,6 +1691,7 @@ class MainWindow(QMainWindow):
         dlg.focus_detected.connect(self._on_inspector_focus_detected)
         dlg.photo_navigated.connect(self._on_inspect_dialog_navigated)
         dlg.layout_mode_changed.connect(self._on_inspect_layout_changed)
+        dlg.compare_pk_requested.connect(self._on_inspect_dialog_compare_pk)
         dlg.finished.connect(self._on_inspect_dialog_closed)
         self._inspect_dialog = dlg
         dlg.show()
@@ -1729,6 +1730,9 @@ class MainWindow(QMainWindow):
 
     def _on_inspect_layout_changed(self, mode: str) -> None:
         self._inspect_layout_mode = mode  # type: ignore[assignment]
+
+    def _on_inspect_dialog_compare_pk(self, photo_id: int) -> None:
+        self.open_list_compare(start_photo_id=photo_id)
 
     def _on_inspect_dialog_closed(self) -> None:
         if self._inspect_dialog is not None:

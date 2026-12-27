@@ -80,6 +80,7 @@ class PhotoInspectDialog(QDialog):
     focus_detected = Signal(int, float, float, str)   # photo_id, fx, fy, focus_label
     photo_navigated = Signal(int)                     # photo_id when stepping prev/next inside dialog
     layout_mode_changed = Signal(str)                 # LayoutMode
+    compare_pk_requested = Signal(int)                # photo_id to lock as baseline in PK compare mode
 
     def __init__(
         self,
@@ -222,6 +223,12 @@ class PhotoInspectDialog(QDialog):
         self.btn_unreview = QPushButton("重置 (U)")
         self.btn_unreview.clicked.connect(lambda: self._emit_mark(ReviewStatus.UNREVIEWED))
         toolbar.addWidget(self.btn_unreview)
+
+        self.btn_compare = QPushButton("对比 PK (C)")
+        self.btn_compare.setObjectName("PrimaryBtn")
+        self.btn_compare.setToolTip("切换到双图对比 PK 模式：锁定当前照片并默认加载下一张对比 (C)")
+        self.btn_compare.clicked.connect(self._emit_compare_pk)
+        toolbar.addWidget(self.btn_compare)
 
         lbl_layout = QLabel("布局:")
         lbl_layout.setStyleSheet("color: #A8A8B2; padding-left: 6px;")
@@ -408,6 +415,7 @@ class PhotoInspectDialog(QDialog):
             ("P", lambda: self._emit_mark(ReviewStatus.KEEP)),
             ("X", lambda: self._emit_mark(ReviewStatus.REJECT)),
             ("U", lambda: self._emit_mark(ReviewStatus.UNREVIEWED)),
+            ("C", self._emit_compare_pk),
             ("Space", self.loupe_100.toggle_100_200),
             ("Escape", self.close),
         ):
@@ -725,6 +733,7 @@ class PhotoInspectDialog(QDialog):
         self.btn_keep.setEnabled(False)
         self.btn_reject.setEnabled(False)
         self.btn_unreview.setEnabled(False)
+        self.btn_compare.setEnabled(False)
         self.btn_reset_focus.setEnabled(False)
         for btn in (self.btn_zoom_50, self.btn_zoom_100, self.btn_zoom_200):
             btn.setEnabled(False)
@@ -763,6 +772,7 @@ class PhotoInspectDialog(QDialog):
         self.btn_keep.setEnabled(True)
         self.btn_reject.setEnabled(True)
         self.btn_unreview.setEnabled(True)
+        self.btn_compare.setEnabled(total >= 2)
         self.btn_reset_focus.setEnabled(True)
         for btn in (self.btn_zoom_50, self.btn_zoom_100, self.btn_zoom_200):
             btn.setEnabled(True)
@@ -918,6 +928,12 @@ class PhotoInspectDialog(QDialog):
         if cur is None:
             return
         self.rating_change_requested.emit(cur.id, max(0, min(5, int(rating))))
+
+    def _emit_compare_pk(self) -> None:
+        cur = self.current_record
+        if cur is None or len(self.photos) < 2:
+            return
+        self.compare_pk_requested.emit(cur.id)
 
     def _dispatch_full_res_task(self) -> None:
         if self._shutdown_event.is_set() or self._pending_req is None:

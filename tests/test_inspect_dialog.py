@@ -281,3 +281,59 @@ def test_inspect_dialog_navigation_triage_sync_and_cancel_loads(
     assert win._inspect_dialog is None
     assert win._inspect_layout_sizes.get(dlg.layout_mode, {}).get("main") is not None
     assert win.close() is True
+
+
+def test_inspect_dialog_compare_button_switches_to_pk_mode_with_next_photo(
+    qtbot,
+    db_and_cache: tuple[PhotoDatabase, ThumbCache],
+    tmp_path: Path,
+) -> None:
+    from photo_recycle.ui.compare_dialog import PhotoCompareDialog
+
+    db, cache = db_and_cache
+    _seed_library(db, cache, tmp_path / "insp_to_pk", count=4)
+
+    win = MainWindow(db=db, thumb_cache=cache)
+    win.resize(1240, 820)
+    win.show()
+    qtbot.addWidget(win)
+    qtbot.waitUntil(lambda: win.model.rowCount() == 4, timeout=3000)
+
+    r0, r1, r2, r3 = (win.model.record_at(i) for i in range(4))
+
+    # 1. Inspect photo at index 1 -> clicking "对比 PK (C)" switches to PK compare with r1 locked & r2 (next) on right
+    insp = win.open_photo_inspect(1)
+    assert isinstance(insp, PhotoInspectDialog)
+    qtbot.addWidget(insp)
+    assert insp.btn_compare.isEnabled() is True
+    assert "对比 PK" in insp.btn_compare.text()
+
+    qtbot.mouseClick(insp.btn_compare, Qt.MouseButton.LeftButton)
+    assert win._inspect_dialog is None
+    cmp_dlg = win._compare_dialog
+    assert isinstance(cmp_dlg, PhotoCompareDialog)
+    assert cmp_dlg.isVisible() is True
+    assert cmp_dlg.locked_side == "left"
+    assert cmp_dlg.left_id == r1.id
+    assert cmp_dlg.right_id == r2.id
+    cmp_dlg.close()
+
+    # 2. Inspecting the LAST photo (r3) -> switching to PK mode locks r3 and falls back to previous photo r2
+    insp_last = win.open_photo_inspect(3)
+    assert isinstance(insp_last, PhotoInspectDialog)
+    qtbot.addWidget(insp_last)
+    insp_last._emit_compare_pk()
+    assert win._inspect_dialog is None
+    cmp_last = win._compare_dialog
+    assert isinstance(cmp_last, PhotoCompareDialog)
+    assert cmp_last.left_id == r3.id
+    assert cmp_last.right_id == r2.id
+    cmp_last.close()
+
+    # 3. Single-photo dialog disables the compare button cleanly
+    solo = PhotoInspectDialog(db, cache, [r0], current_photo_id=r0.id)
+    qtbot.addWidget(solo)
+    assert solo.btn_compare.isEnabled() is False
+    solo.close()
+
+    assert win.close() is True
