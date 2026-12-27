@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Callable
 
@@ -32,6 +33,7 @@ from photo_recycle.core.decoder import decode_full_resolution
 from photo_recycle.core.focus_detector import detect_smart_focus
 from photo_recycle.models.types import PhotoRecord, ReviewStatus
 from photo_recycle.storage.thumb_cache import ThumbCache
+from photo_recycle.ui.image_cache import FullResImageCache
 from photo_recycle.ui.theme import format_bytes
 
 
@@ -682,10 +684,18 @@ class InspectorPanel(QWidget):
     compare_list_requested = Signal()
     focus_detected = Signal(int, float, float, str)  # photo_id, fx, fy, focus_label
 
-    def __init__(self, thumb_cache: ThumbCache, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        thumb_cache: ThumbCache,
+        parent: QWidget | None = None,
+        *,
+        image_cache: FullResImageCache | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setObjectName("InspectorPanel")
         self.thumb_cache = thumb_cache
+        self.image_cache: FullResImageCache | None = image_cache
+        self._pending_prefetch: tuple[PhotoRecord, ...] = ()
         self._current_record: PhotoRecord | None = None
         self._selected_count: int = 0
         self._grid_photo_count: int = 0
@@ -1040,7 +1050,14 @@ class InspectorPanel(QWidget):
         self._update_compare_button()
         self._update_info_texts(rec, position=position, total=total)
 
-    def show_photo(self, rec: PhotoRecord | None, position: int = 0, total: int = 0) -> None:
+    def show_photo(
+        self,
+        rec: PhotoRecord | None,
+        position: int = 0,
+        total: int = 0,
+        *,
+        prefetch_neighbors: Sequence[PhotoRecord] = (),
+    ) -> None:
         self._current_record = rec
         self._full_res_loaded_for_id = None
         self._full_res_pixmap = None
@@ -1051,14 +1068,24 @@ class InspectorPanel(QWidget):
         self._focus_upgraded_for_id = None
         self._user_moved_focus = False
         self._full_res_timer.stop()
+        self._pending_req = None
+        self._req_id += 1
 
         if rec is None:
+            self._pending_prefetch = ()
             self._auto_focus_norm = (0.5, 0.5)
             self._auto_focus_label = "自动焦点"
             self._focus_norm = (0.5, 0.5)
             self.lbl_title.setText("未选择照片")
             self._set_empty_state()
             return
+
+        cur_key = FullResImageCache.make_key(rec)
+        self._pending_prefetch = tuple(
+            r
+            for r in prefetch_neighbors
+            if r is not None and FullResImageCache.make_key(r) != cur_key
+        )
 
         if rec.focus_x is not None and rec.focus_y is not None:
             self._auto_focus_norm = (rec.focus_x, rec.focus_y)
@@ -1086,6 +1113,25 @@ class InspectorPanel(QWidget):
             btn.setEnabled(True)
 
         self._sync_zoom_buttons(1.0)
+
+        cached_img = (
+            self.image_cache.get_qimage(rec) if self.image_cache is not None else None
+        )
+        if cached_img is not None and not cached_img.isNull():
+            self._full_res_loaded_for_id = rec.id
+            self._full_res_image = cached_img
+            pm = QPixmap.fromImage(cached_img)
+            self._full_res_pixmap = pm
+            self.loupe.set_pixmap(pm)
+            target_scale = self.loupe_100.current_scale
+            self.loupe_100.set_pixmap(pm, focus_norm=self._focus_norm, scale=target_scale)
+            self._sync_zoom_buttons(target_scale)
+            self._update_focus_status_label()
+            self._update_info_texts(rec, position=position, total=total)
+            if self.image_cache is not None and self._pending_prefetch:
+                self.image_cache.prefetch(self._pending_prefetch)
+            return
+
         self.lbl_focus_status.setText("100% 焦点特写 · 正在加载原图…")
 
         thumb_path = self.thumb_cache.get_thumb_path(rec.thumb_key)
@@ -1097,7 +1143,6 @@ class InspectorPanel(QWidget):
             self.loupe.set_pixmap(None)
             self.loupe_100.set_pixmap(None, scale=1.0)
 
-        self._req_id += 1
         self._pending_req = (self._req_id, Path(rec.path), cached_focus)
         self._full_res_timer.start()
 
@@ -1217,11 +1262,14 @@ class InspectorPanel(QWidget):
         focus_label: str,
         newly_detected: bool,
     ) -> None:
-        if self._shutdown_event.is_set() or req_id != self._req_id or self._current_record is None or image.isNull():
+        cur = self._current_record
+        if self._shutdown_event.is_set() or req_id != self._req_id or cur is None or image.isNull():
             return
-        self._full_res_loaded_for_id = self._current_record.id
+        if self.image_cache is not None:
+            self.image_cache.put_qimage(cur, image)
+        self._full_res_loaded_for_id = cur.id
         self._full_res_image = image
-        if newly_detected or self._focus_upgraded_for_id != self._current_record.id:
+        if newly_detected or self._focus_upgraded_for_id != cur.id:
             self._auto_focus_norm = (focus_x, focus_y)
             self._auto_focus_label = focus_label or "自动焦点"
             if not self._user_moved_focus:
@@ -1237,10 +1285,13 @@ class InspectorPanel(QWidget):
         self._update_focus_status_label()
 
         if newly_detected:
-            self._current_record.focus_x = focus_x
-            self._current_record.focus_y = focus_y
-            self._current_record.focus_label = self._auto_focus_label
-            self.focus_detected.emit(self._current_record.id, focus_x, focus_y, self._auto_focus_label)
+            cur.focus_x = focus_x
+            cur.focus_y = focus_y
+            cur.focus_label = self._auto_focus_label
+            self.focus_detected.emit(cur.id, focus_x, focus_y, self._auto_focus_label)
+
+        if self.image_cache is not None and self._pending_prefetch:
+            self.image_cache.prefetch(self._pending_prefetch)
 
     def _on_loupe_point_selected(self, nx: float, ny: float) -> None:
         self._user_moved_focus = True

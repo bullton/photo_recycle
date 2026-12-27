@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 from photo_recycle.models.types import PhotoRecord, ReviewStatus
 from photo_recycle.storage.database import PhotoDatabase
 from photo_recycle.storage.thumb_cache import ThumbCache
+from photo_recycle.ui.image_cache import FullResImageCache
 from photo_recycle.ui.inspector_panel import (
     FocusCropView,
     HistogramWidget,
@@ -93,11 +94,14 @@ class PhotoInspectDialog(QDialog):
         current_photo_id: int | None = None,
         layout_mode: LayoutMode = "focus_dominant",
         saved_layout_sizes: dict[str, dict[str, list[int]]] | None = None,
+        image_cache: FullResImageCache | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.db = db
         self.thumb_cache = thumb_cache
+        self.image_cache: FullResImageCache | None = image_cache
+        self._last_nav_dir: int = 1
         self.photos: list[PhotoRecord] = list(photos)
         self._by_id: dict[int, PhotoRecord] = {p.id: p for p in self.photos}
         self._id_to_index: dict[int, int] = {p.id: i for i, p in enumerate(self.photos)}
@@ -763,6 +767,27 @@ class PhotoInspectDialog(QDialog):
             btn.setEnabled(False)
         self._sync_zoom_buttons(1.0)
 
+    def _neighbor_records(self) -> list[PhotoRecord]:
+        n = len(self.photos)
+        idx = self._current_index
+        if idx < 0 or n <= 1:
+            return []
+        d = self._last_nav_dir
+        seen: set[int] = {idx}
+        neighbors: list[PhotoRecord] = []
+        for j in (idx + d, idx + 2 * d, idx - d):
+            if 0 <= j < n and j not in seen:
+                seen.add(j)
+                neighbors.append(self.photos[j])
+        return neighbors
+
+    def _schedule_neighbor_prefetch(self) -> None:
+        if self._shutdown_event.is_set() or self.image_cache is None:
+            return
+        neighbors = self._neighbor_records()
+        if neighbors:
+            self.image_cache.prefetch(neighbors)
+
     def _load_photo(self, rec: PhotoRecord) -> None:
         self._full_res_loaded_for_id = None
         self._full_res_pixmap = None
@@ -773,6 +798,8 @@ class PhotoInspectDialog(QDialog):
         self._focus_upgraded_for_id = None
         self._user_moved_focus = False
         self._full_res_timer.stop()
+        self._pending_req = None
+        self._req_id += 1
 
         if rec.focus_x is not None and rec.focus_y is not None:
             self._auto_focus_norm = (rec.focus_x, rec.focus_y)
@@ -808,6 +835,24 @@ class PhotoInspectDialog(QDialog):
             btn.setEnabled(True)
 
         self._sync_zoom_buttons(1.0)
+
+        cached_img = (
+            self.image_cache.get_qimage(rec) if self.image_cache is not None else None
+        )
+        if cached_img is not None and not cached_img.isNull():
+            self._full_res_loaded_for_id = rec.id
+            self._full_res_image = cached_img
+            pm = QPixmap.fromImage(cached_img)
+            self._full_res_pixmap = pm
+            self.loupe.set_pixmap(pm)
+            target_scale = self.loupe_100.current_scale
+            self.loupe_100.set_pixmap(pm, focus_norm=self._focus_norm, scale=target_scale)
+            self._sync_zoom_buttons(target_scale)
+            self._update_focus_status_label()
+            self._update_info_texts(rec)
+            self._schedule_neighbor_prefetch()
+            return
+
         self.lbl_focus_status.setText("100% 焦点特写 · 正在加载原图…")
 
         thumb_path = self.thumb_cache.get_thumb_path(rec.thumb_key)
@@ -821,7 +866,6 @@ class PhotoInspectDialog(QDialog):
 
         self._update_info_texts(rec)
 
-        self._req_id += 1
         self._pending_req = (self._req_id, Path(rec.path), cached_focus)
         self._full_res_timer.start()
 
@@ -884,6 +928,8 @@ class PhotoInspectDialog(QDialog):
         idx = self._id_to_index.get(photo_id)
         if idx is None:
             return False
+        if self._current_index >= 0 and idx != self._current_index:
+            self._last_nav_dir = 1 if idx > self._current_index else -1
         self._current_index = idx
         rec = self.photos[idx]
         fresh = self.db.get_photos_by_ids([photo_id])
@@ -898,6 +944,7 @@ class PhotoInspectDialog(QDialog):
         """Navigate to the next photo, stopping safely at the end."""
         if self._current_index + 1 >= len(self.photos):
             return False
+        self._last_nav_dir = 1
         self._current_index += 1
         rec = self.photos[self._current_index]
         fresh = self.db.get_photos_by_ids([rec.id])
@@ -913,6 +960,7 @@ class PhotoInspectDialog(QDialog):
         """Navigate to the previous photo, stopping safely at index 0."""
         if self._current_index <= 0:
             return False
+        self._last_nav_dir = -1
         self._current_index -= 1
         rec = self.photos[self._current_index]
         fresh = self.db.get_photos_by_ids([rec.id])
@@ -1082,6 +1130,8 @@ class PhotoInspectDialog(QDialog):
         cur = self.current_record
         if self._shutdown_event.is_set() or req_id != self._req_id or cur is None or image.isNull():
             return
+        if self.image_cache is not None:
+            self.image_cache.put_qimage(cur, image)
         self._full_res_loaded_for_id = cur.id
         self._full_res_image = image
         if newly_detected or self._focus_upgraded_for_id != cur.id:
@@ -1104,6 +1154,8 @@ class PhotoInspectDialog(QDialog):
             cur.focus_y = focus_y
             cur.focus_label = self._auto_focus_label
             self.focus_detected.emit(cur.id, focus_x, focus_y, self._auto_focus_label)
+
+        self._schedule_neighbor_prefetch()
 
     def _on_loupe_point_selected(self, nx: float, ny: float) -> None:
         self._user_moved_focus = True

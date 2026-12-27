@@ -57,6 +57,7 @@ from photo_recycle.ui.compare_dialog import PhotoCompareDialog
 from photo_recycle.ui.delete_dialog import DeleteConfirmDialog, QuarantineManagerDialog
 from photo_recycle.ui.filter_bar import FilterBar
 from photo_recycle.ui.folder_tree import FolderTreePanel
+from photo_recycle.ui.image_cache import FullResImageCache
 from photo_recycle.ui.inspect_dialog import LayoutMode, PhotoInspectDialog
 from photo_recycle.ui.inspector_panel import InspectorPanel
 from photo_recycle.ui.photo_delegate import PhotoCardDelegate
@@ -227,6 +228,8 @@ class MainWindow(QMainWindow):
         self._owns_db = db is None
         self.db = db or PhotoDatabase()
         self.thumb_cache = thumb_cache or ThumbCache()
+        self.full_res_cache = FullResImageCache(self)
+        self._last_selected_row: int = -1
         self._active_dir: Path | None = None
         self._active_root_path: Path | None = None
         self._selected_folder: Path | None = None
@@ -333,7 +336,7 @@ class MainWindow(QMainWindow):
         self.grid_view.customContextMenuRequested.connect(self._on_grid_context_menu)
 
         # Right-hand Inspector
-        self.inspector = InspectorPanel(self.thumb_cache, self)
+        self.inspector = InspectorPanel(self.thumb_cache, self, image_cache=self.full_res_cache)
         self.inspector.mark_status_requested.connect(self._on_inspector_mark)
         self.inspector.rating_change_requested.connect(self._on_inspector_rating)
         self.inspector.compare_burst_requested.connect(self._on_open_burst_compare)
@@ -530,6 +533,7 @@ class MainWindow(QMainWindow):
             self.filter_bar.update_counts(empty_counts)
             self.model.set_records([])
             self.inspector.set_grid_photo_count(0)
+            self._last_selected_row = -1
             self.inspector.show_photo(None)
             self.statusBar().showMessage("已加载目录结构，请在左侧点击文件夹以查看历史数据或开始分析")
             return
@@ -556,9 +560,18 @@ class MainWindow(QMainWindow):
                         target_row = idx
                         break
             self.grid_view.select_single_row(target_row)
-            self.inspector.show_photo(records[target_row], position=target_row + 1, total=len(records))
+            d = -1 if (self._last_selected_row >= 0 and target_row < self._last_selected_row) else 1
+            self._last_selected_row = target_row
+            neighbors = self._prefetch_neighbors_for_row(target_row, d)
+            self.inspector.show_photo(
+                records[target_row],
+                position=target_row + 1,
+                total=len(records),
+                prefetch_neighbors=neighbors,
+            )
             self.inspector.set_selection_count(len(self._selected_photo_ids()))
         else:
+            self._last_selected_row = -1
             self.inspector.show_photo(None)
             self.inspector.set_selection_count(0)
 
@@ -1187,15 +1200,39 @@ class MainWindow(QMainWindow):
             return None
         return self.model.record_at(idx.row())
 
+    def _prefetch_neighbors_for_row(self, row: int, direction: int) -> list[PhotoRecord]:
+        total = self.model.rowCount()
+        if row < 0 or total <= 1:
+            return []
+        d = -1 if direction < 0 else 1
+        seen: set[int] = {row}
+        neighbors: list[PhotoRecord] = []
+        for j in (row + d, row + 2 * d, row - d):
+            if 0 <= j < total and j not in seen:
+                seen.add(j)
+                rec = self.model.record_at(j)
+                if rec is not None:
+                    neighbors.append(rec)
+        return neighbors
+
     def _on_current_changed(self, current, _previous) -> None:
         if current.isValid():
             row = current.row()
             total = self.model.rowCount()
             rec = self.model.record_at(row)
-            self.inspector.show_photo(rec, position=row + 1, total=total)
+            d = -1 if (self._last_selected_row >= 0 and row < self._last_selected_row) else 1
+            self._last_selected_row = row
+            neighbors = self._prefetch_neighbors_for_row(row, d)
+            self.inspector.show_photo(
+                rec,
+                position=row + 1,
+                total=total,
+                prefetch_neighbors=neighbors,
+            )
             if self._last_counts:
                 self._update_status_summary(self._last_counts, total)
         else:
+            self._last_selected_row = -1
             self.inspector.show_photo(None)
             if self._last_counts:
                 self._update_status_summary(self._last_counts, self.model.rowCount())
@@ -1684,6 +1721,7 @@ class MainWindow(QMainWindow):
             current_photo_id=target_rec.id,
             layout_mode=self._inspect_layout_mode,
             saved_layout_sizes=self._inspect_layout_sizes,
+            image_cache=self.full_res_cache,
             parent=self,
         )
         dlg.mark_status_requested.connect(self._on_inspect_dialog_mark)
@@ -1774,17 +1812,32 @@ class MainWindow(QMainWindow):
     def _on_open_burst_compare(self, burst_group_id: int) -> None:
         self.open_burst_compare(burst_group_id)
 
+    def _cancel_preview_loads(self) -> None:
+        self.full_res_cache.cancel_prefetch(wait_ms=500)
+        self.inspector.cancel_pending_loads()
+        if self._inspect_dialog is not None:
+            self._inspect_dialog.cancel_pending_loads()
+
+    def _collect_paths_for_ids(self, photo_ids: Sequence[int]) -> list[str]:
+        paths: list[str] = []
+        for r in self.db.get_photos_by_ids(list(photo_ids)):
+            paths.append(r.path)
+            if r.paired_path:
+                paths.append(r.paired_path)
+        return paths
+
     def _on_open_cleanup_dialog(self) -> None:
         rid, dir_str, inc_sub = self._current_scope()
         rej_ids = self.db.get_rejected_photo_ids(rid, dir_path=dir_str, include_subdirs=inc_sub)
         if not rej_ids:
             QMessageBox.information(self, "无待清理照片", "请先使用 X 键或按钮标记需要删除的照片。")
             return
-        self.inspector.cancel_pending_loads()
-        if self._inspect_dialog is not None:
-            self._inspect_dialog.cancel_pending_loads()
+        target_paths = self._collect_paths_for_ids(rej_ids)
+        self._cancel_preview_loads()
+        self.full_res_cache.invalidate_paths(target_paths)
         dlg = DeleteConfirmDialog(self.db, rej_ids, self)
         if dlg.exec() == DeleteConfirmDialog.DialogCode.Accepted and dlg.result is not None:
+            self.full_res_cache.invalidate_paths(target_paths)
             res = dlg.result
             QMessageBox.information(
                 self,
@@ -1825,9 +1878,9 @@ class MainWindow(QMainWindow):
             if ans != QMessageBox.StandardButton.Yes:
                 return
 
-        self.inspector.cancel_pending_loads()
-        if self._inspect_dialog is not None:
-            self._inspect_dialog.cancel_pending_loads()
+        target_paths = self._collect_paths_for_ids(non_kept_ids)
+        self._cancel_preview_loads()
+        self.full_res_cache.invalidate_paths(target_paths)
         dlg = DeleteConfirmDialog(
             self.db,
             non_kept_ids,
@@ -1835,6 +1888,7 @@ class MainWindow(QMainWindow):
             title=f"确认清理非保留照片（已保留 {keep_cnt} 张不受影响）",
         )
         if dlg.exec() == DeleteConfirmDialog.DialogCode.Accepted and dlg.result is not None:
+            self.full_res_cache.invalidate_paths(target_paths)
             res = dlg.result
             QMessageBox.information(
                 self,
@@ -1905,6 +1959,7 @@ class MainWindow(QMainWindow):
         self._portable_sync_timer.stop()
         self.model.shutdown()
         self.inspector.shutdown()
+        self.full_res_cache.shutdown()
 
         scan_finished = True
         if self._scanner is not None:

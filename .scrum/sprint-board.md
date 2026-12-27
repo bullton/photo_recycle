@@ -1,6 +1,6 @@
 # PhotoRecycle Sprint 任务看板（Sprint Board）
 
-> **当前阶段**：**Sprint 7（v0.4.0 划图与浏览性能大跃升）** 串行推进中：`US-33`（`PO Acceptance`）──▶ `US-34`（`Spec Ready`）──▶ `US-35` ──▶ `US-36`
+> **当前阶段**：**Sprint 7（v0.4.0 划图与浏览性能大跃升）** 串行推进中：`US-33`（`PO Acceptance` `13083c2`）──▶ `US-34`（`PO Acceptance`）──▶ `US-35`（`Spec Ready`）──▶ `US-36`
 > **参考规划文档**：[V0_4_0_PLAN.md](../docs/V0_4_0_PLAN.md)（v0.4.0 性能总规划）、[V0_3_0_PLAN.md](../docs/V0_3_0_PLAN.md)（v0.3.0 总规划）、[WINDOWS_ADAPTATION_PLAN.md](../docs/WINDOWS_ADAPTATION_PLAN.md)（M0–M5 全部完成）、[PRODUCT_ROADMAP.md](../docs/PRODUCT_ROADMAP.md)  
 > **流程规范真相源**：[rules.md](rules.md)
 
@@ -182,7 +182,7 @@ US-31 (W5-1: frozen 路径修复 + PyInstaller .spec + build_windows.ps1) ──
 | Story ID | 标题 | 优先级 | 负责角色 | 状态 | 返工次数 | Spec | Review | 备注 |
 | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
 | `US-33` | 焦点精修按需触发（默认零实时 AI）、单图/检视窗「精修焦点」按钮与切图解码减负 | P0 | PO (auto-committed) | `PO Acceptance` | 0 | [US-33.md](specs/US-33.md) | [REV-33.md](reviews/REV-33.md) | v0.4.0 Step 1；6 文件；第 1 轮 QA `PASS`（`21 passed` + 附加 `29 passed`，零缺陷），已本地 `auto-committed` 待 Gate 4 |
-| `US-34` | 跨窗口共享全分辨率有界 LRU 缓存与方向感知预读（Lookahead） | P0 | Developer (Approved) | `Spec Ready` | 0 | [US-34.md](specs/US-34.md) | - | v0.4.0 Step 2；5 文件；依赖：`US-33`；Gate 1 已确认；新建 `ui/image_cache.py`（384MB/16 张），检查器+独立检视窗命中 0ms 直出 |
+| `US-34` | 跨窗口共享全分辨率有界 LRU 缓存与方向感知预读（Lookahead） | P0 | PO (auto-committed) | `PO Acceptance` | 1 | [US-34.md](specs/US-34.md) | [REV-34.md](reviews/REV-34.md) | v0.4.0 Step 2；5 文件；第 2 轮独立 QA `PASS`（D-1/D-2 全部闭环，`26 passed`，零缺陷），已本地 `auto-committed` 待 Gate 4 |
 | `US-35` | 照片网格 60FPS 滚动与缩略图双池引擎重构 | P0 | Developer (Approved) | `Spec Ready` | 0 | [US-35.md](specs/US-35.md) | - | v0.4.0 Step 3；5 文件；Gate 1 已确认；主线程零 IO + 后台 DPR 预缩放 + 快慢双池隔离 + LIFO 视口上下 2 屏预取 |
 | `US-36` | 双图对比窗深度性能优化、左右「精修焦点」按钮与 `v0.4.0` 发布收官 | P1 | Developer (Approved) | `Spec Ready` | 0 | [US-36.md](specs/US-36.md) | - | v0.4.0 Step 4；依赖：`US-33`~`US-35`；Gate 1 已确认；增量更新胶片条+异步图标+共享缓存/预读+左右精修按钮+v0.4.0 收官 |
 
@@ -239,6 +239,7 @@ US-33 (默认零实时AI + 单图/检视窗精修按钮) ──▶ US-34 (共享
 | 2026-12-27 | **Gate 1（Sprint 6 / M5）** | `US-31`, `US-32` | PO 已确认 `US-31.md` 与 `US-32.md`（方案 A：Windows `--onedir` 便携包 + `-OrtBackend cpu\|dml` 开关，macOS 后续在 Mac 端单独打包），批准交由 `/teamwork` 严格串行推进 `US-31 → US-32`。 | ✅ 已关闭 |
 | 2026-12-27 | **Gate 4（Sprint 6 / M5 里程碑）** | `US-31`, `US-32` | `US-31`（[REV-31.md](reviews/REV-31.md): `PASS`）与 `US-32`（[REV-32.md](reviews/REV-32.md): `PASS`）均一次通过独立 QA；叠加双图对齐焦点拖动保持与独立检视窗一键切换对比 PK 升级后推进至 `v0.3.2` 并完成真机打包，PO 已确认验收关闭。 | ✅ 已关闭 |
 | 2026-12-27 | **Gate 1（Sprint 7 / v0.4.0）** | `US-33`~`US-36` | PO 已确认 `V0_4_0_PLAN.md` 及 `US-33`~`US-36` 四份 Spec（默认纯用扫描焦点零实时 AI + 三端手动「精修焦点」按钮 + 共享缓存/预读 + 60FPS 缩略图双池 + 增量胶片条），批准交由 `/teamwork` 严格串行推进 `US-33 → US-34 → US-35 → US-36`。 | ✅ 已关闭 |
+| 2026-12-27 | **QA 复核（Sprint 7）** | `US-34` | 第 1 轮独立 QA 为 `CHANGES_REQUESTED`（[REV-34.md](reviews/REV-34.md)）：`Major` D-1 在途重叠邻图预读丢失、`Minor` D-2 删除前提前失效缓存；返工 1 次后第 2 轮独立 QA `PASS`（`26 passed`，0 缺陷）。 | ✅ 已关闭 |
 
 ---
 
