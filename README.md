@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">PhotoRecycle</h1>
 <p align="center"><strong>AI 眼部对焦看细节，双图锁定挑连拍，联动安全清废片。</strong></p>
-<p align="center"><strong>v0.3.1</strong>　·　<strong>macOS &amp; Windows</strong>　·　Python 3.12 + PySide6　·　本地硬盘 &amp; SMB / NAS 数 TB 图库</p>
+<p align="center"><strong>v0.3.2</strong>　·　<strong>macOS &amp; Windows</strong>　·　Python 3.12 + PySide6　·　本地硬盘 &amp; SMB / NAS 数 TB 图库</p>
 <p align="center">
   <a href="#第一次使用"><strong>快速开始</strong></a>
   　·　<a href="#从一组连拍中挑出清晰的一张">连拍双图选片</a>
@@ -14,6 +14,13 @@
 </p>
 
 ![PhotoRecycle 主界面：左侧懒加载目录树与三态星标、中间虚拟化评分网格、右侧 100% 鸟眼 AI 焦点细节框与直方图](docs/screenshots/main-window.png)
+
+## v0.3.2 更新
+
+- **Windows 免安装便携包（`--onedir`）**　新增 PyInstaller 6.x 便携打包规范与一键构建脚本 `scripts/build_windows.ps1`（支持默认 CPU 版与 `-OrtBackend dml` DirectML GPU 版），产出免 Python 环境的 `dist\PhotoRecycle-v0.3.2-win64-portable.zip`；完整适配 `_internal` 只读资源解析与只读目录自动降级，零内置 `.onnx` 模型权重。
+- **双图对比焦点对齐拖动保持**　在双图 PK 窗口点击「对齐焦点 100%」后，鼠标拖动平移、滚轮缩放以及切换下一张候选图均全程保持两张照片的焦点相对对齐，不再因同步覆盖把另一侧拉偏；取消同步手动微调后重新勾选也可保留自定义偏移。
+- **独立检视窗一键切换对比 PK**　双击照片弹出的独立检视窗口顶栏新增「对比 PK (C)」按钮与 <kbd>C</kbd> 快捷键，一键锁定当前检视照片并默认加载下一张进入双图 PK 对比。
+- **macOS CoreML 兼容修复**　飞机部位 `YOLO-World` 模型在 macOS 上自动跳过 CoreML EP 回退至稳定后端，消除控制台推理报错。
 
 ## v0.3.1 更新
 
@@ -99,7 +106,7 @@ uv sync --python 3.12 --extra win-cuda
 </details>
 
 <details>
-<summary><strong>Windows 便携包构建与运行说明（PyInstaller `--onedir`）</strong></summary>
+<summary><strong>Windows 便携包构建与运行说明（PyInstaller <code>--onedir</code>）</strong></summary>
 
 使用仓库内置的一键构建脚本生成免 Python 环境的 Windows 便携目录与 ZIP 压缩包：
 
@@ -113,8 +120,8 @@ powershell -ExecutionPolicy Bypass -File scripts/build_windows.ps1 -OrtBackend d
 
 - **输出产物**：
   - 可执行目录：`dist\PhotoRecycle\PhotoRecycle.exe`（`--onedir` 模式，无黑框控制台，启动快、低误报）
-  - CPU 便携包：`dist\PhotoRecycle-v0.3.1-win64-portable.zip`
-  - DirectML 便携包：`dist\PhotoRecycle-v0.3.1-win64-dml-portable.zip`
+  - CPU 便携包：`dist\PhotoRecycle-v0.3.2-win64-portable.zip`
+  - DirectML 便携包：`dist\PhotoRecycle-v0.3.2-win64-dml-portable.zip`
 - **便携数据目录与只读降级**：
   - 运行期缓存（SQLite 数据库、缩略图缓存、已下载模型）默认保存在 `PhotoRecycle.exe` 同级的 `data\` 目录。
   - 若将便携包放在只读目录（例如 `C:\Program Files\PhotoRecycle\` 且无管理员权限），程序会自动优雅降级到 `%LOCALAPPDATA%\PhotoRecycle\data`。
@@ -132,7 +139,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build_windows.ps1 -OrtBackend d
 
 | 界面区域 | 操作 | 提示 |
 | :--- | :--- | :--- |
-| **顶部工具栏** | 点「对齐焦点 100%」或按 <kbd>Space</kbd> 切换适应 / 100% | 默认勾选「同步缩放/平移」，滚轮与拖拽左右严格联动 |
+| **顶部工具栏** | 点「对齐焦点 100%」或按 <kbd>Space</kbd> 切换适应 / 100% | 默认勾选「同步缩放/平移」，对齐焦点后拖动、滚轮缩放与切下一张均保持焦点相对对齐 |
 | **左侧 / 右侧锁定** | 点未锁定侧「锁定此图」或按 <kbd>L</kbd> 原地切换锁定 | 遇更清晰的图直接原地切锁不跳位；若旧锁图未标「保留」，自动标为「待删」 |
 | **切换候选与回看** | 按 <kbd>→</kbd> 进下一张，或按 <kbd>X</kbd>「待删并下一张」 | 进度单调前进、到最后一张停止不循环；已浏览图仅通过 <kbd>←</kbd> 回退或鼠标点选底部胶片条查看 |
 | **保留与批量清理** | 按 <kbd>1</kbd> 保留左图、<kbd>2</kbd> 保留右图；或点右上角「仅保留锁定图，其余待删」 | 顶部状态徽章与底部胶片条实时以绿/红着色，同步回写主窗口网格与数据库 |
@@ -206,6 +213,7 @@ PhotoRecycle 采用 4 级级联焦点识别与多维度画质评分（分块 Top
 | <kbd>←</kbd> / <kbd>→</kbd> | 切换上一张 / 下一张照片（同步主窗口选中项） |
 | <kbd>0</kbd>–<kbd>5</kbd> / 顶栏点选星星 | 设置或清除当前照片星级 |
 | <kbd>P</kbd> / <kbd>X</kbd> / <kbd>U</kbd> | 标为保留 / 标为待删 / 重置为未审阅 |
+| <kbd>C</kbd> / 顶栏「对比 PK (C)」 | 切换到双图对比 PK 模式（锁定当前照片并默认加载下一张） |
 | <kbd>Space</kbd> | 切换 `100%` / `200%` 焦点细节倍率 |
 | <kbd>Esc</kbd> | 关闭独立检视窗口（记住当前布局与自定义窗格比例） |
 

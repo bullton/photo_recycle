@@ -2,6 +2,20 @@
 
 本项目遵循 [语义化版本 2.0.0（Semantic Versioning）](https://semver.org/lang/zh-CN/) 规范。
 
+## [0.3.2] - 2026-12-27
+
+### 新增
+- **Windows 便携包打包与一键构建（`US-31` / `US-32`）**
+  - 新增 PyInstaller 6.x `--onedir` 打包规范（`packaging/windows/photo_recycle.spec`）与一键构建脚本（`scripts/build_windows.ps1`），支持默认 CPU 便携包与 `-OrtBackend dml` DirectML GPU 便携包双构建模式；内置应用图标与 6KB 航空 CLIP 向量，零 `.onnx` 权重内置，自动执行产物自检、`--version` 冒烟与 ZIP 归档。
+  - 新增 `config.get_resource_dir()` / `resolve_bundled_resource()` 与 `aircraft_focus.get_default_prompt_embeddings_path()`，完整适配 PyInstaller 6.x `_internal`（`sys._MEIPASS`）只读资源路径与可写 `data/` 只读降级。
+  - 收尾 `scripts/setup_windows.ps1`，按 `-Gpu cpu|dml|cuda` 真实执行对应的 `uv sync` 与 GPU extra 安装。
+- **独立检视窗口一键切换对比 PK 模式**
+  - 双击照片弹出的 `PhotoInspectDialog` 顶栏新增「对比 PK (C)」按钮与 `C` 快捷键，一键保存当前布局比例并切换至双图锁定对比窗口，自动锁定当前检视照片并默认加载下一张照片（末图自动回退加载上一张）。
+
+### 修复与优化
+- **双图对比「对齐焦点 100%」拖动保持焦点相对对齐**：记录左右两图焦点相对偏移 `_sync_offset`，在拖动平移、滚轮缩放及切换下一张候选图时全程保持两张照片主体相对对齐；同时修复切换图片/原图异步加载完成时滚动条重置导致的偏移抖动。
+- **修复 macOS CoreML 飞机部位推理报错（`US-30`）**：新增可选 `excluded_providers`，仅对 `YOLO-World` 飞机部位模型跳过 CoreML EP，避免控制台报错刷屏。
+
 ## [0.3.1] - 2026-12-26
 
 ### 新增

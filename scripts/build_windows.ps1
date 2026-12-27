@@ -51,7 +51,13 @@ try {
 
     # 2. Run PyInstaller build
     if ($OrtBackend -eq "cpu") {
-        & uv run --frozen --python 3.12 --with pyinstaller pyinstaller --noconfirm --clean $SpecPath
+        $VenvPy = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+        if (Test-Path -Path $VenvPy -PathType Leaf) {
+            & uv run --no-sync --python 3.12 --with pyinstaller pyinstaller --noconfirm --clean $SpecPath
+        }
+        else {
+            & uv run --frozen --python 3.12 --with pyinstaller pyinstaller --noconfirm --clean $SpecPath
+        }
         if ($LASTEXITCODE -ne 0) {
             Write-Error "PyInstaller CPU build failed with exit code $LASTEXITCODE"
             exit 1

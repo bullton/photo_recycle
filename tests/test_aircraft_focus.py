@@ -566,8 +566,8 @@ def test_version_0_3_1_consistency() -> None:
     pyproject_data = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     changelog_text = (root / "CHANGELOG.md").read_text(encoding="utf-8")
 
-    assert photo_recycle.__version__ == "0.3.1"
-    assert pyproject_data["project"]["version"] == "0.3.1"
+    assert photo_recycle.__version__ == pyproject_data["project"]["version"]
+    assert f"## [{photo_recycle.__version__}]" in changelog_text
     assert "## [0.3.1]" in changelog_text
 
 
