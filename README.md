@@ -5,7 +5,8 @@
 <p align="center"><strong>AI 眼部对焦看细节，双图锁定挑连拍，联动安全清废片。</strong></p>
 <p align="center"><strong>v0.4.0</strong>　·　<strong>macOS &amp; Windows</strong>　·　Python 3.12 + PySide6　·　本地硬盘 &amp; SMB / NAS 数 TB 图库</p>
 <p align="center">
-  <a href="#第一次使用"><strong>快速开始</strong></a>
+  <a href="#windows-便携包下载"><strong>Windows 便携包下载</strong></a>
+  　·　<a href="#第一次使用"><strong>快速开始</strong></a>
   　·　<a href="#从一组连拍中挑出清晰的一张">连拍双图选片</a>
   　·　<a href="#多引擎-ai-对焦与画质识别">AI 对焦引擎</a>
   　·　<a href="#常见设置与进阶用法">常见问题与快捷键</a>
@@ -60,9 +61,26 @@
 
 ## 第一次使用
 
-1. **安装运行环境**　确保本机已安装 [`uv`](https://docs.astral.sh/uv/)（会自动拉取 Python 3.12 环境）。
-2. **启动 PhotoRecycle**　按下方对应平台命令同步依赖并启动；Windows 也可直接运行自带 PowerShell 脚本。
+1. **选择运行方式**　Windows 用户可直接下载 **[免安装便携包](#windows-便携包下载)**（解压即用，无需配置 Python 环境）；macOS 用户或选择源码运行的用户，请确保本机已安装 [`uv`](https://docs.astral.sh/uv/)（会自动拉取 Python 3.12 环境）。
+2. **启动 PhotoRecycle**　按下方对应平台命令同步依赖并启动；Windows 源码运行也可直接使用自带 PowerShell 脚本。
 3. **打开照片目录开始挑片**　将文件夹直接拖进主窗口，或点击左上角「选择目录…」。左侧目录树默认**懒加载**（不触发全盘扫描），点击目录查看当前层，按需勾选「包含子目录」或按住 <kbd>Shift</kbd> / <kbd>⌘</kbd>(<kbd>Ctrl</kbd>) 多选多个目录点击「批量分析选中」。
+
+### Windows 便携包下载
+
+不想配置 Python 环境？直接下载预构建的免安装便携包，解压即用：
+
+| 版本 | 文件名 | 大小 | 下载 |
+| :--- | :--- | :---: | :--- |
+| v0.4.0（CPU 通用版） | `PhotoRecycle-v0.4.0-win64-portable.zip` | 约 139 MB | [夸克网盘](https://pan.quark.cn/s/8471374b7299?pwd=nVxJ)（提取码：`nVxJ`） |
+
+**使用步骤**：
+
+1. 下载 ZIP 并解压到任意目录（例如 `D:\PhotoRecycle\`），解压后可见 `PhotoRecycle\PhotoRecycle.exe`。
+2. 双击 `PhotoRecycle\PhotoRecycle.exe` 启动。若首次运行被 Windows SmartScreen 拦截，点击「更多信息 → 仍要运行」即可。
+3. 便携包无需安装 Python 或 `uv`；所有 `.onnx` 模型均不随包内置，可在界面右上角「设置与阈值」按需一键下载。
+
+> [!NOTE]
+> 便携包为 **CPU 通用版**，适用于 64 位 Windows；如需 DirectML / CUDA GPU 加速，可按下方「Windows（PowerShell 5.1）」从源码运行，或使用 `scripts/build_windows.ps1 -OrtBackend dml` 自行构建 DirectML 便携包。运行时缓存默认保存在程序同级的 `data\` 目录，放在只读目录时会自动降级到 `%LOCALAPPDATA%\PhotoRecycle\data`。
 
 ### macOS
 
@@ -72,6 +90,8 @@ uv run --python 3.12 photo-recycle
 ```
 
 ### Windows（PowerShell 5.1）
+
+> 想免配置直接使用？请优先下载上方的 [Windows 便携包](#windows-便携包下载)；本节适用于从源码运行或需要 GPU 加速的场景。
 
 ```powershell
 # 一键初始化环境并跑通基线自检
@@ -127,8 +147,8 @@ powershell -ExecutionPolicy Bypass -File scripts/build_windows.ps1 -OrtBackend d
 
 - **输出产物**：
   - 可执行目录：`dist\PhotoRecycle\PhotoRecycle.exe`（`--onedir` 模式，无黑框控制台，启动快、低误报）
-  - CPU 便携包：`dist\PhotoRecycle-v0.3.2-win64-portable.zip`
-  - DirectML 便携包：`dist\PhotoRecycle-v0.3.2-win64-dml-portable.zip`
+  - CPU 便携包：`dist\PhotoRecycle-v0.4.0-win64-portable.zip`
+  - DirectML 便携包：`dist\PhotoRecycle-v0.4.0-win64-dml-portable.zip`
 - **便携数据目录与只读降级**：
   - 运行期缓存（SQLite 数据库、缩略图缓存、已下载模型）默认保存在 `PhotoRecycle.exe` 同级的 `data\` 目录。
   - 若将便携包放在只读目录（例如 `C:\Program Files\PhotoRecycle\` 且无管理员权限），程序会自动优雅降级到 `%LOCALAPPDATA%\PhotoRecycle\data`。
