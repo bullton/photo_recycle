@@ -1164,7 +1164,15 @@ class AircraftPartDetector:
                 return False
             try:
                 txt_feats = load_aircraft_prompt_embeddings(self._embeddings_path)
-                sess, provider = create_ort_session(model_path, intra_threads=2, inter_threads=1)
+                # YOLO-World's dynamic txt_feats branch fails on the macOS CoreML EP at
+                # inference time ("Unable to compute the prediction ... error code: -1"),
+                # even though session creation succeeds. Keep it on CPU/CUDA/DirectML.
+                sess, provider = create_ort_session(
+                    model_path,
+                    intra_threads=2,
+                    inter_threads=1,
+                    excluded_providers=("CoreMLExecutionProvider",),
+                )
                 self._input_names = [inp.name for inp in sess.get_inputs()]
                 self._txt_feats = txt_feats
                 self._session = sess

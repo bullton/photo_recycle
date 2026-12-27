@@ -648,3 +648,37 @@ def test_side_airliner_with_red_livery_and_sharp_wing_gear_avoids_wing_and_false
     # Focus stays strictly on front nose/cockpit/livery (x <= 0.42), never pulled into wing/gear (x ~ 0.50..0.58)
     assert res.x <= 0.42
     assert res.y <= 0.66
+
+
+def test_aircraft_part_detector_excludes_coreml_runtime_incompatible_provider(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """YOLO-World builds a CoreML session but fails at inference; the loader must skip CoreML."""
+    model_path = tmp_path / "world.onnx"
+    model_path.write_bytes(b"fake")
+    captured: dict[str, object] = {}
+
+    class _FakeInput:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+    class _FakeSession:
+        def get_inputs(self):
+            return [_FakeInput("images"), _FakeInput("txt_feats")]
+
+    def _fake_create(_path, **kwargs):
+        captured.update(kwargs)
+        return _FakeSession(), "CPUExecutionProvider"
+
+    monkeypatch.setattr(aircraft_focus, "create_ort_session", _fake_create)
+    monkeypatch.setattr(
+        aircraft_focus,
+        "load_aircraft_prompt_embeddings",
+        lambda _path=None: np.zeros((1, 6, 512), dtype=np.float32),
+    )
+
+    detector = AircraftPartDetector(model_path=model_path)
+    assert detector._ensure_loaded() is True
+    assert captured.get("excluded_providers") == ("CoreMLExecutionProvider",)
+    assert detector._active_provider == "CPUExecutionProvider"

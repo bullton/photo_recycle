@@ -1,6 +1,6 @@
 # PhotoRecycle Sprint 任务看板（Sprint Board）
 
-> **当前阶段**：`v0.3.0` 已收官；**Sprint 5（v0.3.1 航空摄影飞机焦点深度优化）** 全部 3 项已完成独立 QA 并停在里程碑 **Gate 4**：`US-27`（`6722811`）──▶ `US-28`（`809b633`）──▶ `US-29`（`PO Acceptance`）
+> **当前阶段**：`v0.3.0` 已收官；**Sprint 5（v0.3.1 航空摄影飞机焦点深度优化）** 全部 3 项已完成独立 QA 并停在里程碑 **Gate 4**：`US-27`（`6722811`）──▶ `US-28`（`809b633`）──▶ `US-29`（`PO Acceptance`）；另新增发布后缺陷修复 `US-30`（CoreML 推理报错，QA `PASS`，`PO Acceptance` 待验收）
 > **参考规划文档**：[V0_3_0_PLAN.md](../docs/V0_3_0_PLAN.md)（v0.3.0 总规划）、[WINDOWS_ADAPTATION_PLAN.md](../docs/WINDOWS_ADAPTATION_PLAN.md)（M0–M4 已完成）、[PRODUCT_ROADMAP.md](../docs/PRODUCT_ROADMAP.md)  
 > **流程规范真相源**：[rules.md](rules.md)
 
@@ -153,6 +153,14 @@ US-27 (方案 A: 轮廓掩码 + PCA 姿态 + 部位特征 + Tier 3) ──▶ US
 
 ---
 
+## 二（续8）、发布后缺陷修复（macOS CoreML 推理报错）
+
+| Story ID | 标题 | 优先级 | 负责角色 | 状态 | 返工次数 | Spec | Review | 备注 |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| `US-30` | 修复飞机部位 `YOLO-World` 在 macOS CoreML 推理报错并回退可用后端 | P1 | PO Acceptance | `PO Acceptance` | 0 | [US-30.md](specs/US-30.md) | [REV-30.md](reviews/REV-30.md) | 4 文件；新增可选 `excluded_providers`，仅飞机部位模型跳过 CoreML；本机实测 CPU provider 推理正常，无 ORT 报错；QA `PASS`（`27 passed`），待 PO 实机验收 |
+
+---
+
 ## 三、阻塞项与停顿门记录（Blockers & Stop Gates）
 
 | 日期 | 门禁 / 阻塞编号 | 关联 Story | 描述 | 状态 |
@@ -192,6 +200,9 @@ US-27 (方案 A: 轮廓掩码 + PCA 姿态 + 部位特征 + Tier 3) ──▶ US
 | 2026-12-26 | **Gate 4（Sprint 4 / v0.3.0 里程碑）** | `US-23`~`US-26` | `US-23`~`US-26` 全部一次通过独立 QA（[REV-23.md](reviews/REV-23.md)~[REV-26.md](reviews/REV-26.md) 均为 `PASS`）并经 PO 实机验收关闭（小鸟识别效果显著提升）；同步完成 `__version__ = "0.3.0"`、`CHANGELOG.md`、`README.md` 与 OpenCV 5 `FaceDetectorYN` 启动告警静音修复。 | ✅ 已关闭 |
 | 2026-12-26 | **Gate 1（v0.3.1 / Sprint 5）** | `US-27`~`US-29` | PO 拍板采用路线 2（方案 A 轮廓几何 + 方案 B `YOLO-World-s` 固化 6KB CLIP 航空部位 ONNX），目标版本 `v0.3.1`，批准交由 `/teamwork` 串行推进 `US-27 → US-28 → US-29`。 | ✅ 已关闭 |
 | 2026-12-26 | **Gate 4（Sprint 5 / v0.3.1 里程碑）** | `US-27`~`US-29` | `US-27`~`US-29` 全部第 1 轮一次通过独立 QA（[REV-27.md](reviews/REV-27.md)~[REV-29.md](reviews/REV-29.md) 均为 `PASS`，0 Blocker / 0 Major，真实 6KB CLIP 向量与零 `.onnx` 跟踪均已核验，最终聚合回归 `49 passed`）并完成 3 次独立本地 commit（未 push），等待 PO 实机航空照片验收与发布决策。 | ⏸️ 等待 PO 验收 |
+| 2026-12-26 | **Gate 1（发布后缺陷修复）** | `US-30` | PO 上报 macOS 控制台 `CoreML ... error code: -1` 刷屏；复现定位为 `yolov8s-worldv2.onnx` 在 CoreML EP 推理必失败，批准按 P1 立即修复。 | ✅ 已关闭 |
+| 2026-12-26 | **QA 复核（发布后缺陷修复）** | `US-30` | 第 1 轮独立审查 `PASS`（[REV-30.md](reviews/REV-30.md)，验收 `27 passed`；真机 CPU provider 推理正常、无 ORT 报错）；全量 `151 passed, 3 failed`，3 项失败经 stash 基线复跑确认与本 Story 无关。 | ✅ 已关闭 |
+| 2026-12-26 | **Gate 4（待 PO）** | `US-30` | 等待 PO 实机扫描飞机照片，确认日志不再刷屏且飞机部位标签正常。 | ⏸️ 等待 PO 验收 |
 
 ---
 
@@ -210,6 +221,7 @@ US-27 (方案 A: 轮廓掩码 + PCA 姿态 + 部位特征 + Tier 3) ──▶ US
 - **US-21 + US-22（跨主流软件 XMP/JPEG 无损星级编辑与全界面打星，P1）**：✅ 已完成（`Done`）
 - **Sprint 4（v0.3.0 识别率与精准合焦升级：`US-23`~`US-26`，P0/P1）**：✅ 已完成（全部 `Done`，PO 实机验收通过）
 - **Sprint 5（v0.3.1 航空摄影飞机焦点深度优化：`US-27`~`US-29`，P0/P1）**：⏸️ 全部 `PO Acceptance`（`REV-27`~`REV-29` 均一次 `PASS`，停在里程碑 Gate 4 待 PO 验收与发布）
-- **已知问题（Mac 端待复现）**：`REV-18` 记录的 `test_scanner_db` / `test_rating` 各 1 项在 Windows 端实测通过（`2 passed`），保留给 Mac 端单独复现
+- **US-30（macOS CoreML 飞机部位推理报错修复，P1）**：🧪 QA `PASS`，待 PO 验收（`PO Acceptance`）
+- **已知问题（Mac 端待复现）**：`REV-18` 记录的 `test_scanner_db` / `test_rating` 各 1 项在 Windows 端实测通过（`2 passed`），保留给 Mac 端单独复现；另 `test_win_ui::test_dark_palette_and_fusion_style_applied` 在 macOS 会话下既有失败（stash 基线可复现），待独立排查
 - **M5（打包与文档，P2）**：`W5-1`~`W5-2`（待 v0.3.0 实测稳定后启动）
 - **v0.4.0+ 延展候选**：轻量 MegaDetector v6（<60MB ONNX）生态全物种召回、相机 MakerNote 原生 AF 点解析

@@ -66,6 +66,52 @@ def test_select_ort_providers_priority_and_env_override(monkeypatch) -> None:
     assert ort_provider.select_ort_providers(["CPUExecutionProvider"]) == ["CPUExecutionProvider"]
 
 
+def test_select_ort_providers_skips_excluded_runtime_incompatible_provider(monkeypatch) -> None:
+    monkeypatch.delenv("PHOTO_RECYCLE_ORT_PROVIDER", raising=False)
+    available = [
+        "CoreMLExecutionProvider",
+        "DmlExecutionProvider",
+        "CUDAExecutionProvider",
+        "CPUExecutionProvider",
+    ]
+
+    assert ort_provider.select_ort_providers(
+        available, excluded_providers=("CoreMLExecutionProvider",)
+    ) == [
+        "CUDAExecutionProvider",
+        "DmlExecutionProvider",
+        "CPUExecutionProvider",
+    ]
+
+    # An explicit env request for the excluded provider degrades to CPU.
+    monkeypatch.setenv("PHOTO_RECYCLE_ORT_PROVIDER", "coreml")
+    assert ort_provider.select_ort_providers(
+        available, excluded_providers=("CoreMLExecutionProvider",)
+    ) == ["CPUExecutionProvider"]
+
+
+def test_create_ort_session_honors_excluded_providers(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("PHOTO_RECYCLE_ORT_PROVIDER", raising=False)
+    model_path = tmp_path / "model.onnx"
+    captured: list[list[str]] = []
+
+    class FakeSession:
+        def __init__(self, model, sess_options=None, providers=None) -> None:
+            captured.append(list(providers or []))
+
+    monkeypatch.setattr(
+        ort, "get_available_providers", lambda: ["CoreMLExecutionProvider", "CPUExecutionProvider"]
+    )
+    monkeypatch.setattr(ort, "InferenceSession", FakeSession)
+
+    _session, provider = ort_provider.create_ort_session(
+        model_path, excluded_providers=("CoreMLExecutionProvider",)
+    )
+
+    assert captured == [["CPUExecutionProvider"]]
+    assert provider == "CPUExecutionProvider"
+
+
 def test_describe_active_provider_labels() -> None:
     assert ort_provider.describe_active_provider(["CUDAExecutionProvider", "CPUExecutionProvider"]) == "CUDA GPU"
     assert ort_provider.describe_active_provider(["DmlExecutionProvider", "CPUExecutionProvider"]) == "DirectML GPU"

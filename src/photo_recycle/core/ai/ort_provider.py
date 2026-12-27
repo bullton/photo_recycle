@@ -33,15 +33,20 @@ def select_ort_providers(
     available: Sequence[str] | None = None,
     *,
     force_cpu: bool = False,
+    excluded_providers: Sequence[str] = (),
 ) -> list[str]:
     """
     Return ordered ONNX Runtime providers supported on this machine.
     Honors env `PHOTO_RECYCLE_ORT_PROVIDER` (e.g. 'cpu', 'dml', 'cuda', 'coreml').
     Ignores non-preferred providers (e.g. 'AzureExecutionProvider').
+    Providers listed in `excluded_providers` are never selected, for models that fail at
+    runtime on a given execution provider (e.g. YOLO-World on macOS CoreML).
     Always includes 'CPUExecutionProvider' as final fallback.
     """
     if force_cpu:
         return [_CPU_PROVIDER]
+
+    excluded = {str(provider) for provider in excluded_providers}
 
     env_value = os.environ.get("PHOTO_RECYCLE_ORT_PROVIDER", "").strip().lower()
     if env_value == "cpu":
@@ -55,15 +60,19 @@ def select_ort_providers(
 
     if env_value:
         requested = _ENV_ALIASES.get(env_value)
-        if requested is not None and requested in available_set:
+        if requested is not None and requested in available_set and requested not in excluded:
             if requested == _CPU_PROVIDER:
                 return [_CPU_PROVIDER]
             return [requested, _CPU_PROVIDER]
-        # Unknown or unavailable explicit request: graceful fallback to CPU only.
+        # Unknown, unavailable, or excluded explicit request: fall back to CPU only.
         if requested is not None:
             return [_CPU_PROVIDER]
 
-    selected = [provider for provider in PREFERRED_ORDER if provider in available_set]
+    selected = [
+        provider
+        for provider in PREFERRED_ORDER
+        if provider in available_set and provider not in excluded
+    ]
     if _CPU_PROVIDER not in selected:
         selected.append(_CPU_PROVIDER)
     return selected
@@ -101,6 +110,7 @@ def create_ort_session(
     intra_threads: int = 2,
     inter_threads: int = 1,
     force_cpu: bool = False,
+    excluded_providers: Sequence[str] = (),
 ):
     """
     Create onnxruntime.InferenceSession safely:
@@ -108,6 +118,7 @@ def create_ort_session(
        `Path(to_fs_path(model_path)).read_bytes()` and pass `bytes` to `ort.InferenceSession(model_bytes, ...)`.
     2. Try preferred GPU providers first; if session init raises, automatically retry with
        `["CPUExecutionProvider"]`.
+    3. `excluded_providers` skips providers that are known to fail at runtime for this model.
     Returns `(session, active_provider_name)`.
     """
     import onnxruntime as ort
@@ -116,7 +127,7 @@ def create_ort_session(
     opts.intra_op_num_threads = max(1, int(intra_threads))
     opts.inter_op_num_threads = max(1, int(inter_threads))
 
-    providers = select_ort_providers(force_cpu=force_cpu)
+    providers = select_ort_providers(force_cpu=force_cpu, excluded_providers=excluded_providers)
     model_arg = _model_argument(model_path)
 
     try:
