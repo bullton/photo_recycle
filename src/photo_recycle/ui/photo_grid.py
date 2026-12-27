@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QItemSelection, QItemSelectionModel, Qt
-from PySide6.QtGui import QKeyEvent, QKeySequence, QMouseEvent
+from PySide6.QtCore import QItemSelection, QItemSelectionModel, QPoint, Qt, QTimer
+from PySide6.QtGui import QKeyEvent, QKeySequence, QMouseEvent, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import QAbstractItemView, QListView, QWidget
+
+from photo_recycle.ui.photo_delegate import (
+    CARD_HEIGHT,
+    CARD_THUMB_HEIGHT,
+    CARD_THUMB_WIDTH,
+    CARD_WIDTH,
+)
 
 
 class PhotoGridView(QListView):
@@ -20,6 +27,7 @@ class PhotoGridView(QListView):
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setSpacing(6)
         self._anchor_row: int | None = None
+        self.verticalScrollBar().valueChanged.connect(lambda _v: self.trigger_viewport_prefetch())
 
     def setModel(self, model) -> None:
         old_model = self.model()
@@ -31,9 +39,71 @@ class PhotoGridView(QListView):
         super().setModel(model)
         if model is not None:
             model.modelReset.connect(self._on_model_reset)
+            QTimer.singleShot(0, self, self.trigger_viewport_prefetch)
 
     def _on_model_reset(self) -> None:
         self._anchor_row = None
+        QTimer.singleShot(0, self, self.trigger_viewport_prefetch)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self.trigger_viewport_prefetch()
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        self.trigger_viewport_prefetch()
+
+    def trigger_viewport_prefetch(self) -> None:
+        """Sync target thumbnail size/DPR and prefetch visible items plus +/-2 screens."""
+        model = self.model()
+        if model is None:
+            return
+        if not (hasattr(model, "set_target_thumb_size") and hasattr(model, "prefetch_range")):
+            return
+
+        model.set_target_thumb_size(
+            CARD_THUMB_WIDTH,
+            CARD_THUMB_HEIGHT,
+            self.devicePixelRatioF(),
+        )
+
+        total = model.rowCount()
+        if total <= 0:
+            model.prefetch_range(0, -1, buffer_items=0)
+            return
+
+        vp_rect = self.viewport().rect()
+        vp_w = max(CARD_WIDTH, vp_rect.width())
+        vp_h = max(CARD_HEIGHT, vp_rect.height())
+        spacing = max(0, self.spacing())
+        cell_w = max(1, CARD_WIDTH + spacing)
+        cell_h = max(1, CARD_HEIGHT + spacing)
+        cols = max(1, vp_w // cell_w)
+        visible_grid_rows = max(1, (vp_h + cell_h - 1) // cell_h)
+        visible_count = max(cols, visible_grid_rows * cols)
+
+        scroll_y = max(0, self.verticalScrollBar().value())
+        first_row = (scroll_y // cell_h) * cols
+
+        top_left_idx = self.indexAt(vp_rect.topLeft())
+        if not top_left_idx.isValid():
+            probe = self.indexAt(vp_rect.topLeft() + QPoint(spacing + 12, spacing + 12))
+            if probe.isValid():
+                top_left_idx = probe
+        if top_left_idx.isValid():
+            first_row = top_left_idx.row()
+
+        last_row = min(total - 1, first_row + visible_count + cols - 1)
+        bottom_idx = self.indexAt(
+            QPoint(max(0, vp_rect.right() - spacing - 12), max(0, vp_rect.bottom() - spacing - 12))
+        )
+        if bottom_idx.isValid():
+            last_row = max(last_row, bottom_idx.row())
+
+        first_row = max(0, min(total - 1, first_row))
+        last_row = max(first_row, min(total - 1, last_row))
+        buffer_items = max(24, visible_count * 2)
+        model.prefetch_range(first_row, last_row, buffer_items=buffer_items)
 
     def select_single_row(self, row: int) -> None:
         model = self.model()

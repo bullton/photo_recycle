@@ -575,6 +575,7 @@ class MainWindow(QMainWindow):
             self.inspector.show_photo(None)
             self.inspector.set_selection_count(0)
 
+        self.grid_view.trigger_viewport_prefetch()
         self._update_status_summary(counts, len(records))
         if self._compare_dialog is not None:
             self._compare_dialog.refresh_statuses_from_db()

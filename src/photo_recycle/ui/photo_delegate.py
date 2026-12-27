@@ -11,6 +11,8 @@ from photo_recycle.ui.photo_model import PhotoRecordRole, ThumbnailRole
 
 CARD_WIDTH = 224
 CARD_HEIGHT = 256
+CARD_THUMB_WIDTH = CARD_WIDTH - 22
+CARD_THUMB_HEIGHT = 168
 
 
 class PhotoCardDelegate(QStyledItemDelegate):
@@ -57,21 +59,29 @@ class PhotoCardDelegate(QStyledItemDelegate):
             painter.drawRoundedRect(card.adjusted(3, 3, -3, -3), 5, 5)
 
         # Thumbnail viewport
-        thumb_box = QRect(card.left() + 6, card.top() + 6, card.width() - 12, 168)
+        thumb_box = QRect(card.left() + 6, card.top() + 6, card.width() - 12, CARD_THUMB_HEIGHT)
         painter.fillRect(thumb_box, QColor("#161618"))
 
         f_name = QFont(option.font)
         f_name.setPixelSize(12)
 
         if pixmap is not None and not pixmap.isNull():
-            scaled = pixmap.scaled(
-                thumb_box.size(),
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            x = thumb_box.left() + (thumb_box.width() - scaled.width()) // 2
-            y = thumb_box.top() + (thumb_box.height() - scaled.height()) // 2
-            painter.drawPixmap(x, y, scaled)
+            dpr = pixmap.devicePixelRatio() or 1.0
+            logical_w = int(round(pixmap.width() / dpr))
+            logical_h = int(round(pixmap.height() / dpr))
+            if logical_w <= thumb_box.width() + 1 and logical_h <= thumb_box.height() + 1:
+                draw_pm = pixmap
+                draw_w, draw_h = logical_w, logical_h
+            else:
+                draw_pm = pixmap.scaled(
+                    thumb_box.size(),
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+                draw_w, draw_h = draw_pm.width(), draw_pm.height()
+            x = thumb_box.left() + (thumb_box.width() - draw_w) // 2
+            y = thumb_box.top() + (thumb_box.height() - draw_h) // 2
+            painter.drawPixmap(x, y, draw_pm)
         else:
             painter.setFont(f_name)
             painter.setPen(QColor("#6E6E74"))
