@@ -70,18 +70,18 @@
 
 不想配置 Python 环境？直接下载预构建的免安装便携包，解压即用。官方主页：<http://120.77.77.148/>
 
-| 版本 | 文件名 | 大小 | 官方直链 | 网盘备份 |
+| 版本 | 文件名 | 大小 | 官网下载 | 网盘备份 |
 | :--- | :--- | :---: | :--- | :--- |
-| v0.4.0（CPU 通用版） | `PhotoRecycle-v0.4.0-win64-portable.zip` | 约 139 MB | [官方直链下载](http://120.77.77.148/downloads/PhotoRecycle-v0.4.0-win64-portable.zip) | [夸克网盘](https://pan.quark.cn/s/8471374b7299?pwd=nVxJ)（提取码：`nVxJ`，需登录） |
+| v0.4.0（CPU 通用版） | `PhotoRecycle-v0.4.0-win64-portable.zip` | 约 139 MB | [进入官网 Download 区](http://120.77.77.148/#download) | [夸克网盘](https://pan.quark.cn/s/8471374b7299?pwd=nVxJ)（提取码：`nVxJ`，需登录） |
 
 > [!IMPORTANT]
-> 首选「官方直链」直接下载，无需登录：`http://120.77.77.148/downloads/PhotoRecycle-v0.4.0-win64-portable.zip`
-> 若直链较慢或不可用，可使用 **夸克网盘备份**（需登录）：打开链接后使用手机号登录或夸克 APP 扫码，登录成功后勾选文件，点击页面底部「下载」即可（也可先「保存到网盘」再在夸克 APP 内下载）。
-> 如果超链接无法点击，请直接复制完整链接到浏览器打开：`https://pan.quark.cn/s/8471374b7299?pwd=nVxJ`
+> **为什么不直接放 HTTP 直链？** GitHub 页面是 HTTPS，直接点击 `http://` 的安装包会被浏览器按「混合内容（mixed content）」拦截而无法下载。请点击「进入官网 Download 区」，在官网页面内点击站内「下载」按钮即可正常下载。
+> 官方直链（可复制到浏览器新标签页地址栏打开）：`http://120.77.77.148/downloads/PhotoRecycle-v0.4.0-win64-portable.zip`
+> 网盘备份（需登录）：[夸克网盘](https://pan.quark.cn/s/8471374b7299?pwd=nVxJ)，提取码 `nVxJ`。
 
 **使用步骤**：
 
-1. 点击「官方直链下载」下载 `PhotoRecycle-v0.4.0-win64-portable.zip`（或登录夸克网盘从备份下载），解压到任意目录（例如 `D:\PhotoRecycle\`），解压后可见 `PhotoRecycle\PhotoRecycle.exe`。
+1. 点击「进入官网 Download 区」进入官网下载区，点击站内「下载」获取 `PhotoRecycle-v0.4.0-win64-portable.zip`（或登录夸克网盘从备份下载），解压到任意目录（例如 `D:\PhotoRecycle\`），解压后可见 `PhotoRecycle\PhotoRecycle.exe`。
 2. 双击 `PhotoRecycle\PhotoRecycle.exe` 启动。若首次运行被 Windows SmartScreen 拦截，点击「更多信息 → 仍要运行」即可。
 3. 便携包无需安装 Python 或 `uv`；所有 `.onnx` 模型均不随包内置，可在界面右上角「设置与阈值」按需一键下载。
 
