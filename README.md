@@ -5,7 +5,8 @@
 <p align="center"><strong>AI 眼部对焦看细节，双图锁定挑连拍，联动安全清废片。</strong></p>
 <p align="center"><strong>v0.4.0</strong>　·　<strong>macOS &amp; Windows</strong>　·　Python 3.12 + PySide6　·　本地硬盘 &amp; SMB / NAS 数 TB 图库</p>
 <p align="center">
-  <a href="#windows-便携包下载"><strong>Windows 便携包下载</strong></a>
+  <a href="http://120.77.77.148/"><strong>官网主页</strong></a>
+  　·　<a href="#windows-便携包下载"><strong>Windows 便携包下载</strong></a>
   　·　<a href="#第一次使用"><strong>快速开始</strong></a>
   　·　<a href="#从一组连拍中挑出清晰的一张">连拍双图选片</a>
   　·　<a href="#多引擎-ai-对焦与画质识别">AI 对焦引擎</a>
@@ -67,19 +68,20 @@
 
 ### Windows 便携包下载
 
-不想配置 Python 环境？直接下载预构建的免安装便携包，解压即用：
+不想配置 Python 环境？直接下载预构建的免安装便携包，解压即用。官方主页：<http://120.77.77.148/>
 
-| 版本 | 文件名 | 大小 | 下载 |
-| :--- | :--- | :---: | :--- |
-| v0.4.0（CPU 通用版） | `PhotoRecycle-v0.4.0-win64-portable.zip` | 约 139 MB | [夸克网盘](https://pan.quark.cn/s/8471374b7299?pwd=nVxJ)（提取码：`nVxJ`，需登录） |
+| 版本 | 文件名 | 大小 | 官方直链 | 网盘备份 |
+| :--- | :--- | :---: | :--- | :--- |
+| v0.4.0（CPU 通用版） | `PhotoRecycle-v0.4.0-win64-portable.zip` | 约 139 MB | [官方直链下载](http://120.77.77.148/downloads/PhotoRecycle-v0.4.0-win64-portable.zip) | [夸克网盘](https://pan.quark.cn/s/8471374b7299?pwd=nVxJ)（提取码：`nVxJ`，需登录） |
 
 > [!IMPORTANT]
-> 夸克网盘分享**需登录后下载**：打开链接后使用手机号登录或夸克 APP 扫码，登录成功后勾选文件，点击页面底部「下载」即可（也可先「保存到网盘」再在夸克 APP 内下载）。
+> 首选「官方直链」直接下载，无需登录：`http://120.77.77.148/downloads/PhotoRecycle-v0.4.0-win64-portable.zip`
+> 若直链较慢或不可用，可使用 **夸克网盘备份**（需登录）：打开链接后使用手机号登录或夸克 APP 扫码，登录成功后勾选文件，点击页面底部「下载」即可（也可先「保存到网盘」再在夸克 APP 内下载）。
 > 如果超链接无法点击，请直接复制完整链接到浏览器打开：`https://pan.quark.cn/s/8471374b7299?pwd=nVxJ`
 
 **使用步骤**：
 
-1. 打开上方链接并登录夸克账号，下载 `PhotoRecycle-v0.4.0-win64-portable.zip`，解压到任意目录（例如 `D:\PhotoRecycle\`），解压后可见 `PhotoRecycle\PhotoRecycle.exe`。
+1. 点击「官方直链下载」下载 `PhotoRecycle-v0.4.0-win64-portable.zip`（或登录夸克网盘从备份下载），解压到任意目录（例如 `D:\PhotoRecycle\`），解压后可见 `PhotoRecycle\PhotoRecycle.exe`。
 2. 双击 `PhotoRecycle\PhotoRecycle.exe` 启动。若首次运行被 Windows SmartScreen 拦截，点击「更多信息 → 仍要运行」即可。
 3. 便携包无需安装 Python 或 `uv`；所有 `.onnx` 模型均不随包内置，可在界面右上角「设置与阈值」按需一键下载。
 
@@ -268,4 +270,4 @@ PhotoRecycle 采用 4 级级联焦点识别与多维度画质评分（分块 Top
 uv run --python 3.12 pytest -v
 ```
 
-[更新日志](CHANGELOG.md)　·　[产品路线图](docs/PRODUCT_ROADMAP.md)　·　[Windows 适配规划](docs/WINDOWS_ADAPTATION_PLAN.md)　·　[macOS / Windows 架构界限](.scrum/platform-boundary.md)
+[官网主页](http://120.77.77.148/)　·　[更新日志](CHANGELOG.md)　·　[产品路线图](docs/PRODUCT_ROADMAP.md)　·　[Windows 适配规划](docs/WINDOWS_ADAPTATION_PLAN.md)　·　[macOS / Windows 架构界限](.scrum/platform-boundary.md)
