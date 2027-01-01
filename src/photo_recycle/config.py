@@ -310,6 +310,27 @@ def _legacy_user_cache_dir() -> Path:
     return Path(xdg) / "photo_recycle"
 
 
+def _macos_app_support_dir() -> Path:
+    """Return standard macOS persistent Application Support directory."""
+    return Path.home() / "Library" / "Application Support" / "PhotoRecycle"
+
+
+def _is_macos_app_bundle_frozen() -> bool:
+    """Return True when running as a frozen macOS .app bundle (Contents/MacOS/<exe>)."""
+    if sys.platform != "darwin" or not getattr(sys, "frozen", False):
+        return False
+    try:
+        parts = Path(sys.executable).resolve().parts
+    except OSError:
+        parts = Path(sys.executable).parts
+    return (
+        len(parts) >= 4
+        and parts[-2] == "MacOS"
+        and parts[-3] == "Contents"
+        and parts[-4].endswith(".app")
+    )
+
+
 def _migrate_legacy_cache_once(target_dir: Path) -> None:
     """Copy existing DB & YOLO model from legacy OS cache into <app_dir>/data on first run."""
     legacy_dir = _legacy_user_cache_dir()
@@ -364,14 +385,21 @@ def get_cache_dir() -> Path:
     Return runtime data directory.
     Priority:
       1. PHOTO_RECYCLE_CACHE_DIR env override
-      2. <app_dir>/data if writable (runs _migrate_legacy_cache_once)
-      3. <_legacy_user_cache_dir()>/data fallback when app_dir is read-only
+      2. Frozen macOS .app bundle: ~/Library/Application Support/PhotoRecycle/data
+         (never mutates signed .app/Contents/MacOS and survives app upgrades)
+      3. <app_dir>/data if writable (runs _migrate_legacy_cache_once)
+      4. <_legacy_user_cache_dir()>/data fallback when app_dir is read-only
     """
     override = os.environ.get("PHOTO_RECYCLE_CACHE_DIR", "").strip()
     if override:
         base = Path(override).expanduser()
         base.mkdir(parents=True, exist_ok=True)
         return base
+    if _is_macos_app_bundle_frozen():
+        app_support_data = _macos_app_support_dir() / "data"
+        app_support_data.mkdir(parents=True, exist_ok=True)
+        _migrate_legacy_cache_once(app_support_data)
+        return app_support_data
     app_data = get_app_dir() / "data"
     if _is_dir_writable(app_data):
         _migrate_legacy_cache_once(app_data)

@@ -23,6 +23,7 @@
 - **跨窗口全分辨率 LRU 缓存与方向预读**　新增共享 `FullResImageCache`，在主窗口检查器、独立检视窗与双图对比窗之间复用已解码全分辨率 `QImage`，切窗与回看 0ms 直出并自动预读相邻照片。
 - **照片网格 60FPS 双池异步滚动**　缩略图加载拆分为可见区高优池与预读低优池，消除大图库快速滚动时的掉帧与磁盘争抢。
 - **双图对比窗增量胶片条与候选预读**　底部胶片条改为单次构建 + 原地增量更新 + 异步缩略图图标加载（滚动按需补载），彻底消除数百张照片切图时的卡顿；接入共享缓存并自动预读下一张未看候选，对齐焦点模式下精修升档自动重新居中。
+- **macOS 原生 `.app` / `.dmg` 安装包支持**　新增 `packaging/macos/photo_recycle.spec`、`assets/icon.icns` 与一键打包脚本 `scripts/build_macos.sh`，产出免 Python 环境的 `dist/PhotoRecycle-v0.4.0-macos-arm64.dmg`（内含原生 Apple Vision PyObjC 绑定与 `Applications` 拖拽快捷方式，零内置 `.onnx` 模型权重）；冻结 `.app` 形态下运行期数据自动写入 `~/Library/Application Support/PhotoRecycle/data`，避免破坏签名且升级不丢数据。
 
 ## v0.3.2 更新
 
@@ -91,8 +92,12 @@
 ### macOS
 
 ```bash
+# 从源码运行（自动拉取 Python 3.12 环境）
 uv sync --python 3.12
 uv run --python 3.12 photo-recycle
+
+# 或一键打包独立的 .app 与拖拽安装 .dmg 镜像
+bash scripts/build_macos.sh
 ```
 
 ### Windows（PowerShell 5.1）
@@ -164,6 +169,29 @@ powershell -ExecutionPolicy Bypass -File scripts/build_windows.ps1 -OrtBackend d
 
 </details>
 
+<details>
+<summary><strong>macOS 安装包（<code>.app</code> / <code>.dmg</code>）构建与运行说明</strong></summary>
+
+使用仓库内置的一键构建脚本生成免 Python 环境的 macOS `.app` 应用包与拖拽安装 `.dmg` 镜像：
+
+```bash
+# 构建 PhotoRecycle.app 并打包压缩 DMG（默认 ad-hoc 签名）
+bash scripts/build_macos.sh
+
+# 若已配置 Apple Developer ID 证书，可指定签名身份
+bash scripts/build_macos.sh --sign-identity "Developer ID Application: Your Name (TEAMID)"
+```
+
+- **输出产物**：
+  - 应用包：`dist/PhotoRecycle.app`（已包含原生 Apple Vision PyObjC 绑定与 `rawpy` / `pillow-heif` / `onnxruntime` / `cv2` 动态库）
+  - 压缩镜像：`dist/PhotoRecycle-v0.4.0-macos-arm64.dmg`（内置 `Applications` 快捷方式，双击镜像拖拽至「应用程序」即可）
+- **运行期数据目录**：
+  - 以 `.app` 包运行时，SQLite 数据库、缩略图缓存与按需下载的 ONNX 模型自动保存在 `~/Library/Application Support/PhotoRecycle/data`（不会写入只读或已签名的 `.app` 内部，升级替换应用不会丢失历史数据与模型）；同样支持 `PHOTO_RECYCLE_CACHE_DIR` / `PHOTO_RECYCLE_MODEL_DIR` 环境变量覆盖。
+- **零内置模型权重**：与 Windows 便携包一致，镜像内零 `.onnx` 模型权重，首次需要 AI 模型时可在右上角「设置与阈值」按需一键下载。
+- **首次打开提示**：默认使用 ad-hoc 签名，跨机分发首次双击若触发 macOS Gatekeeper 提示，可右键应用选择「打开」，或在终端执行 `xattr -dr com.apple.quarantine /Applications/PhotoRecycle.app`。
+
+</details>
+
 ## 从一组连拍中挑出清晰的一张
 
 ![双图锁定连拍对比：左侧金色锁定已保留锐利原片，右侧蓝色对比失焦图并实时显示质量与锐度差值](docs/screenshots/dual-compare.png)
@@ -193,14 +221,14 @@ PhotoRecycle 采用 4 级级联焦点识别与多维度画质评分（分块 Top
 | **3.5** | **通用物体深度前景分割** | `U²-Net-P` ONNX（~4.4 MB，支持一键下载） | `U²-Net-P` ONNX（~4.4 MB，支持一键下载） | 针对花卉、美食、手办、昆虫等非 COCO 物体在前景轮廓像素内精准合焦（未下载时降级 OpenCV 显著性） |
 | **4** | **兜底合焦定位** | OpenCV 分块拉普拉斯锐度峰值 | OpenCV 分块拉普拉斯锐度峰值 | 离线或无模型时零依赖兜底，永不阻塞启动 |
 
-> **说明**：所有 `.onnx` 模型权重均按需下载至本地模型目录（`data/models/` 或 `PHOTO_RECYCLE_MODEL_DIR`），**不内置于 Windows 便携 ZIP 包中**；2048px 原图二次精修会在检查器与独立检视窗中自动升级粗粒度标签（如「鸟」→「鸟眼」、「飞机」→「座舱」）。
+> **说明**：所有 `.onnx` 模型权重均按需下载至本地模型目录（`data/models/` 或 `PHOTO_RECYCLE_MODEL_DIR`），**不内置于 Windows 便携 ZIP 或 macOS DMG 安装包中**；2048px 原图二次精修会在检查器与独立检视窗中自动升级粗粒度标签（如「鸟」→「鸟眼」、「飞机」→「座舱」）。
 
 ## 常见设置与进阶用法
 
 <details>
 <summary><strong>换一台电脑（例如 Mac 挑一半换到 Windows 继续）需要重新扫描吗？</strong></summary>
 
-不需要。PhotoRecycle 的运行期缓存（SQLite `photo_recycle.db`、分片 WebP 缩略图、ONNX 模型）默认存放在程序目录 `data/` 下（若安装目录只读则自动降级至用户缓存目录，也支持环境变量 `PHOTO_RECYCLE_CACHE_DIR` / `PHOTO_RECYCLE_MODEL_DIR` 覆盖）。
+不需要。PhotoRecycle 的运行期缓存（SQLite `photo_recycle.db`、分片 WebP 缩略图、ONNX 模型）在源码模式及 Windows 便携版下默认存放在程序目录 `data/`（只读目录自动降级至用户缓存目录）；在 macOS `.app` 安装包形态下默认存放在 `~/Library/Application Support/PhotoRecycle/data`（升级替换应用不丢失数据），均支持环境变量 `PHOTO_RECYCLE_CACHE_DIR` / `PHOTO_RECYCLE_MODEL_DIR` 覆盖。
 
 与此同时，纯分析元数据与审阅标记会自动以 POSIX 相对路径写入照片根目录下的 `_PhotoRecycle_Data/index.json.gz`（体积很小，不写入缩略图或本机绝对路径）。换电脑或更换盘符打开同一图库时，应用自动导入全部历史分析与保留/待删状态，缩略图按需在后台懒生成。
 
