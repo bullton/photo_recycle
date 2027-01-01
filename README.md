@@ -6,7 +6,7 @@
 <p align="center"><strong>v0.4.0</strong>　·　<strong>macOS &amp; Windows</strong>　·　Python 3.12 + PySide6　·　本地硬盘 &amp; SMB / NAS 数 TB 图库</p>
 <p align="center">
   <a href="http://120.77.77.148/"><strong>官网主页</strong></a>
-  　·　<a href="#windows-便携包下载"><strong>Windows 便携包下载</strong></a>
+  　·　<a href="#安装包下载"><strong>安装包下载</strong></a>
   　·　<a href="#第一次使用"><strong>快速开始</strong></a>
   　·　<a href="#从一组连拍中挑出清晰的一张">连拍双图选片</a>
   　·　<a href="#多引擎-ai-对焦与画质识别">AI 对焦引擎</a>
@@ -63,33 +63,33 @@
 
 ## 第一次使用
 
-1. **选择运行方式**　Windows 用户可直接下载 **[免安装便携包](#windows-便携包下载)**（解压即用，无需配置 Python 环境）；macOS 用户或选择源码运行的用户，请确保本机已安装 [`uv`](https://docs.astral.sh/uv/)（会自动拉取 Python 3.12 环境）。
-2. **启动 PhotoRecycle**　按下方对应平台命令同步依赖并启动；Windows 源码运行也可直接使用自带 PowerShell 脚本。
+1. **选择运行方式**　不想配置 Python 环境的用户，可直接前往 **[安装包下载](#安装包下载)** 从官网获取 macOS（`.dmg`）或 Windows（免安装便携包）；选择从源码运行的用户，请确保本机已安装 [`uv`](https://docs.astral.sh/uv/)（会自动拉取 Python 3.12 环境）。
+2. **启动 PhotoRecycle**　安装/解压后直接启动，或按下方对应平台命令同步依赖并从源码启动。
 3. **打开照片目录开始挑片**　将文件夹直接拖进主窗口，或点击左上角「选择目录…」。左侧目录树默认**懒加载**（不触发全盘扫描），点击目录查看当前层，按需勾选「包含子目录」或按住 <kbd>Shift</kbd> / <kbd>⌘</kbd>(<kbd>Ctrl</kbd>) 多选多个目录点击「批量分析选中」。
 
-### Windows 便携包下载
+### 安装包下载
 
-不想配置 Python 环境？直接下载预构建的免安装便携包，解压即用。官方主页：<http://120.77.77.148/>
+不想配置 Python 环境？请统一前往官网下载最新预构建安装包（支持 macOS 与 Windows）：
 
-| 版本 | 文件名 | 大小 | 官网下载 | 网盘备份 |
-| :--- | :--- | :---: | :--- | :--- |
-| v0.4.0（CPU 通用版） | `PhotoRecycle-v0.4.0-win64-portable.zip` | 约 139 MB | [进入官网 Download 区](http://120.77.77.148/#download) | [夸克网盘](https://pan.quark.cn/s/8471374b7299?pwd=nVxJ)（提取码：`nVxJ`，需登录） |
+👉 **官网下载地址**：<http://120.77.77.148/>
 
-> [!IMPORTANT]
-> **为什么不直接放 HTTP 直链？** GitHub 页面是 HTTPS，直接点击 `http://` 的安装包会被浏览器按「混合内容（mixed content）」拦截而无法下载。请点击「进入官网 Download 区」，在官网页面内点击站内「下载」按钮即可正常下载。
-> 官方直链（可复制到浏览器新标签页地址栏打开）：`http://120.77.77.148/downloads/PhotoRecycle-v0.4.0-win64-portable.zip`
-> 网盘备份（需登录）：[夸克网盘](https://pan.quark.cn/s/8471374b7299?pwd=nVxJ)，提取码 `nVxJ`。
+| 平台 | 版本与形态 | 获取方式 |
+| :--- | :--- | :--- |
+| **macOS**（Apple Silicon） | v0.4.0 `.dmg` 拖拽镜像 | [前往官网下载](http://120.77.77.148/) |
+| **Windows**（64 位 CPU 通用版） | v0.4.0 免安装便携 `.zip` | [前往官网下载](http://120.77.77.148/) |
 
 **使用步骤**：
 
-1. 点击「进入官网 Download 区」进入官网下载区，点击站内「下载」获取 `PhotoRecycle-v0.4.0-win64-portable.zip`（或登录夸克网盘从备份下载），解压到任意目录（例如 `D:\PhotoRecycle\`），解压后可见 `PhotoRecycle\PhotoRecycle.exe`。
-2. 双击 `PhotoRecycle\PhotoRecycle.exe` 启动。若首次运行被 Windows SmartScreen 拦截，点击「更多信息 → 仍要运行」即可。
-3. 便携包无需安装 Python 或 `uv`；所有 `.onnx` 模型均不随包内置，可在界面右上角「设置与阈值」按需一键下载。
+- **macOS**：从官网下载 `.dmg` 镜像并双击挂载，将 `PhotoRecycle.app` 拖入「应用程序（Applications）」即可使用。若首次打开触发 macOS Gatekeeper 提示，右键应用选择「打开」，或在终端执行 `xattr -dr com.apple.quarantine /Applications/PhotoRecycle.app`。
+- **Windows**：从官网下载便携 `.zip` 并解压到任意目录（例如 `D:\PhotoRecycle\`），双击 `PhotoRecycle\PhotoRecycle.exe` 启动。若首次运行被 Windows SmartScreen 拦截，点击「更多信息 → 仍要运行」即可。
+- **按需下载 AI 模型**：各平台安装包均无需安装 Python 或 `uv`，且**不内置 `.onnx` 模型权重**，可在界面右上角「设置与阈值」按需一键下载。
 
 > [!NOTE]
-> 便携包为 **CPU 通用版**，适用于 64 位 Windows；如需 DirectML / CUDA GPU 加速，可按下方「Windows（PowerShell 5.1）」从源码运行，或使用 `scripts/build_windows.ps1 -OrtBackend dml` 自行构建 DirectML 便携包。运行时缓存默认保存在程序同级的 `data\` 目录，放在只读目录时会自动降级到 `%LOCALAPPDATA%\PhotoRecycle\data`。
+> Windows 预构建便携包为 **CPU 通用版**；如需 DirectML / CUDA GPU 加速，可按下方「Windows（PowerShell 5.1）」从源码运行，或使用 `scripts/build_windows.ps1 -OrtBackend dml` 自行构建 DirectML 便携包。运行期缓存：Windows 便携版默认保存在程序同级 `data\` 目录（只读目录自动降级到 `%LOCALAPPDATA%\PhotoRecycle\data`）；macOS `.app` 默认保存在 `~/Library/Application Support/PhotoRecycle/data`。
 
-### macOS
+### macOS（源码运行与自行构建）
+
+> 想免配置直接使用？请前往上方的 [安装包下载](#安装包下载) 从官网获取 `.dmg` 安装包。
 
 ```bash
 # 从源码运行（自动拉取 Python 3.12 环境）
@@ -102,7 +102,7 @@ bash scripts/build_macos.sh
 
 ### Windows（PowerShell 5.1）
 
-> 想免配置直接使用？请优先下载上方的 [Windows 便携包](#windows-便携包下载)；本节适用于从源码运行或需要 GPU 加速的场景。
+> 想免配置直接使用？请优先前往上方的 [安装包下载](#安装包下载) 从官网获取便携包；本节适用于从源码运行或需要 GPU 加速的场景。
 
 ```powershell
 # 一键初始化环境并跑通基线自检
